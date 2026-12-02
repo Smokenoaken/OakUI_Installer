@@ -1,3 +1,7 @@
+## v2.7.14
+
+- Updated TOC compatibility for World of Warcraft Retail 12.1.7 (Interface 120107).
+
 ## v2.7.13
 
 - Fixed disabled rounded borders staying rounded on frames, resource bars, and nameplates, including after reloads and profile changes.

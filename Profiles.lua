@@ -5,7 +5,7 @@ addonTable.Profiles = {}
 local P = addonTable.Profiles
 
 -- UPDATE THIS NUMBER FOR FUTURE RELEASES!
-P.VERSION = "2.7.13"
+P.VERSION = "2.7.14"
 P.BASE_UI_PROVIDER = "Ellesmere"
 
 -- ==========================================
@@ -78,36 +78,32 @@ P.WMARKER_PROFILE = [[{
 P.PATREONS = {
     "psykotedy",
     "Brian Ehlers",
-    "mglass",
     "Emil Sundström",
     "Inuyasha",
     "Emmanuel leroy",
-    "Casey",
     "Rob Richardson",
     "Zacharias Kouvaras",
     "Topcat357",
     "Deckert Skilso",
     "Daniel Girgsdies",
     "Paul Westervelt",
-    "Typical Panda",
     "Jermaine Adams",
     "Allan Nielsen",
     "Doc_waffle",
     "Jon Jordan",
     "michael arguedas",
+    "Devron Lee",
     "Tenelle Mallard",
     "Iury Sampaio",
     "coot",
     "Edrick Nickerson",
     "B 87",
     "Nalu Rider",
-    "Scott Mortell",
     "Donald Ross",
     "Peter O'Toole",
     "George E",
     "Sparrowhawk Sr",
     "Chris Garland",
-    "Josh Cooper",
     "Norving Gutierrez",
     "Symisch",
     "Alexander Hartwich",
@@ -116,7 +112,6 @@ P.PATREONS = {
     "Alexey Fedorov",
     "Roland",
     "Sridhar Mantha",
-    "Bryan",
     "Ryan Couture",
     "Renegades Guild",
     "Marcel Dekker",
@@ -126,16 +121,22 @@ P.PATREONS = {
     "Jennifer Carlson",
     "Gianluca Berian",
     "Leslie Beck",
-    "Cody Birdsall",
     "James Beck",
     "brodders",
-    "Bob Sodman",
 }
 
 -- ==========================================
 -- CHANGELOG HISTORY
 -- ==========================================
 P.CHANGELOG = {
+    {
+        version = "v2.7.14",
+        date = "December 2, 2026",
+        notes = {
+            "Updated TOC compatibility for World of Warcraft Retail 12.1.7 (Interface 120107).",
+        }
+    },
+
     {
         version = "v2.7.13",
         date = "November 8, 2026",
