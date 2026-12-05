@@ -5,7 +5,7 @@ addonTable.Profiles = {}
 local P = addonTable.Profiles
 
 -- UPDATE THIS NUMBER FOR FUTURE RELEASES!
-P.VERSION = "2.7.14"
+P.VERSION = "2.7.15"
 P.BASE_UI_PROVIDER = "Ellesmere"
 
 -- ==========================================
@@ -108,7 +108,6 @@ P.PATREONS = {
     "Symisch",
     "Alexander Hartwich",
     "Frank franz",
-    "Blake Stover",
     "Alexey Fedorov",
     "Roland",
     "Sridhar Mantha",
@@ -122,13 +121,21 @@ P.PATREONS = {
     "Gianluca Berian",
     "Leslie Beck",
     "James Beck",
-    "brodders",
 }
 
 -- ==========================================
 -- CHANGELOG HISTORY
 -- ==========================================
 P.CHANGELOG = {
+    {
+        version = "v2.7.15",
+        date = "December 4, 2026",
+        notes = {
+            "Fixed rounded corners on resource and unit-frame cast bars by using EUI native appearance settings.",
+            "Updated Visibility/Tweaks to use EUI native rounded corners for Damage Meters and Tracking Bars while preserving compatible border styles.",
+            "Updated the WoW Forever Tank/DPS and Healer profiles.",
+        }
+    },
     {
         version = "v2.7.14",
         date = "December 2, 2026",

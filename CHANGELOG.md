@@ -1,3 +1,9 @@
+## v2.7.15
+
+- Fixed rounded corners on resource and unit-frame cast bars by using EUI native appearance settings.
+- Updated Visibility/Tweaks to use EUI native rounded corners for Damage Meters and Tracking Bars while preserving compatible border styles.
+- Updated the WoW Forever Tank/DPS and Healer profiles.
+
 ## v2.7.14
 
 - Updated TOC compatibility for World of Warcraft Retail 12.1.7 (Interface 120107).
