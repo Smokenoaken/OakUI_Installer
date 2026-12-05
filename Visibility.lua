@@ -408,6 +408,7 @@ local OAK_DAMAGE_METER_BORDER_FIELDS = {
     "borderTextureShiftX", "borderTextureShiftY",
 }
 local OAK_TRACKING_BAR_BORDER_FIELDS = {
+    "borderCornerRadius",
     "borderSize",
     "borderR", "borderG", "borderB", "borderA",
     "borderClassColor", "borderTexture", "borderTextureOffset", "borderTextureOffsetY",
@@ -533,7 +534,7 @@ local function RestoreBorderFieldsOrFallback(backup, settings, fields, fallbackF
     RestoreBorderFields(backup, settings, fields)
     -- Off means square, even when a saved profile or backup was already rounded.
     for _, field in ipairs(fields) do
-        if field == "cornerRadius" or field == "party_cornerRadius" then
+        if field == "cornerRadius" or field == "party_cornerRadius" or field == "borderCornerRadius" then
             settings[field] = 0
         elseif field == "party_borderTexture" and IsOakRoundThinBorderValue(settings[field]) then
             settings[field] = "solid"
@@ -603,6 +604,13 @@ end
 
 local function ApplyDamageMeterRoundThin(settings, borderKey)
     if type(settings) ~= "table" then return end
+    if addonTable.HasOakNativeCorners() then
+        settings.barCornerRadius = addonTable.GetOakCornerRadius()
+        settings.windowCornerRadius = addonTable.GetOakCornerRadius()
+        if not _G.EllesmereUI.RoundedStyleOK(settings.borderTexture) then settings.borderTexture = "solid" end
+        if not _G.EllesmereUI.RoundedStyleOK(settings.windowBorderTexture) then settings.windowBorderTexture = "solid" end
+        return
+    end
     settings.borderSize = settings.borderSize and math.max(settings.borderSize, 1) or 1
     settings.borderR, settings.borderG, settings.borderB, settings.borderA = 0, 0, 0, 1
     settings.borderTexture = borderKey
@@ -614,6 +622,11 @@ end
 
 local function FallbackDamageMeterBorder(settings)
     if type(settings) ~= "table" then return end
+    if addonTable.HasOakNativeCorners() then
+        settings.barCornerRadius, settings.windowCornerRadius = 0, 0
+        if IsOakRoundThinBorderValue(settings.borderTexture) then settings.borderTexture = "solid" end
+        return
+    end
     settings.borderSize = 0
     settings.borderR, settings.borderG, settings.borderB, settings.borderA = 0, 0, 0, 1
     settings.borderTexture = "solid"
@@ -625,6 +638,11 @@ end
 
 local function ApplyTrackingBarRoundThin(settings, borderKey)
     if type(settings) ~= "table" then return end
+    if addonTable.HasOakNativeCorners() then
+        settings.borderCornerRadius = addonTable.GetOakCornerRadius()
+        if not _G.EllesmereUI.RoundedStyleOK(settings.borderTexture) then settings.borderTexture = "solid" end
+        return
+    end
     settings.borderSize = 1
     settings.borderR, settings.borderG, settings.borderB, settings.borderA = 0, 0, 0, 1
     settings.borderClassColor = false
@@ -732,7 +750,7 @@ local function ApplyEllesmereRoundThinBorders(state, profileName, skipRefresh)
                         profileBackup.resourcebars[key] = {}
                         SaveBorderFields(profileBackup.resourcebars[key], settings, OAK_RESOURCE_BORDER_FIELDS)
                     end
-                    ApplyResourceRoundThin(settings, borderKey, key ~= "castBar" and key ~= "totemBar")
+                    ApplyResourceRoundThin(settings, borderKey, true)
                 else
                     RestoreBorderFieldsOrFallback(profileBackup and profileBackup.resourcebars and profileBackup.resourcebars[key], settings, OAK_RESOURCE_BORDER_FIELDS, FallbackResourceBorder)
                 end
@@ -751,7 +769,7 @@ local function ApplyEllesmereRoundThinBorders(state, profileName, skipRefresh)
                         profileBackup.resourcebarsLive[key] = {}
                         SaveBorderFields(profileBackup.resourcebarsLive[key], settings, OAK_RESOURCE_BORDER_FIELDS)
                     end
-                    ApplyResourceRoundThin(settings, borderKey, key ~= "castBar" and key ~= "totemBar")
+                    ApplyResourceRoundThin(settings, borderKey, true)
                 else
                     RestoreBorderFieldsOrFallback(profileBackup and profileBackup.resourcebarsLive and profileBackup.resourcebarsLive[key], settings, OAK_RESOURCE_BORDER_FIELDS, FallbackResourceBorder)
                 end
@@ -1156,6 +1174,16 @@ local function EnsureDamageMeterHeaderMaskHook()
 end
 
 local function RefreshDamageMeterBorders()
+    if addonTable.HasOakNativeCorners() then
+        local modules = _G.EllesmereUI._ModuleNS
+        local module = modules and modules.EllesmereUIDamageMeters
+        if module then
+            if module.ApplyBorder then module.ApplyBorder() end
+            if module.ApplyWindowBorder then module.ApplyWindowBorder() end
+        end
+        RefreshEllesmereOptionsPage()
+        return
+    end
     EnsureDamageMeterHeaderMaskHook()
     if _G.EllesmereUI and type(_G.EllesmereUI.RefreshPage) == "function" then
         pcall(_G.EllesmereUI.RefreshPage, _G.EllesmereUI)
@@ -1490,6 +1518,10 @@ local function EnsureEllesmereCastbarRoundThinHook()
 end
 
 local function RefreshEllesmereCastbarBorders()
+    if addonTable.HasOakNativeCorners() then
+        if type(_G._EUF_ReloadFrames) == "function" then _G._EUF_ReloadFrames() end
+        return
+    end
     EnsureEllesmereCastbarRoundThinHook()
     ApplyEllesmereCastbarRoundThinLive(EnsureVisibilityDB().roundThinCastBars == true)
     if _G.C_Timer and _G.C_Timer.After then
@@ -1526,7 +1558,7 @@ local function ApplyCastBarRoundThinBorders(state, profileName, skipRefresh)
                 profileBackup.resourceCastBar = {}
                 SaveBorderFields(profileBackup.resourceCastBar, castSettings, OAK_RESOURCE_BORDER_FIELDS)
             end
-            ApplyResourceRoundThin(castSettings, borderKey)
+            ApplyResourceRoundThin(castSettings, borderKey, true)
         else
             RestoreBorderFieldsOrFallback(profileBackup and profileBackup.resourceCastBar, castSettings, OAK_RESOURCE_BORDER_FIELDS, FallbackResourceBorder)
         end
@@ -1540,10 +1572,28 @@ local function ApplyCastBarRoundThinBorders(state, profileName, skipRefresh)
                 profileBackup.liveResourceCastBar = {}
                 SaveBorderFields(profileBackup.liveResourceCastBar, liveCastSettings, OAK_RESOURCE_BORDER_FIELDS)
             end
-            ApplyResourceRoundThin(liveCastSettings, borderKey)
+            ApplyResourceRoundThin(liveCastSettings, borderKey, true)
         else
             RestoreBorderFieldsOrFallback(profileBackup and profileBackup.liveResourceCastBar, liveCastSettings, OAK_RESOURCE_BORDER_FIELDS, FallbackResourceBorder)
         end
+    end
+
+    if addonTable.HasOakNativeCorners() then
+        local function ApplyUnitCastSettings(units)
+            if type(units) ~= "table" then return end
+            for _, key in ipairs(OAK_UNIT_FRAME_KEYS) do
+                local settings = units[key]
+                if type(settings) == "table" then
+                    settings.castbarCornerRadius = state and addonTable.GetOakCornerRadius() or 0
+                    if state and not _G.EllesmereUI.RoundedStyleOK(settings.castBorderStyle) then
+                        settings.castBorderStyle = "solid"
+                    end
+                end
+            end
+        end
+        ApplyUnitCastSettings(type(profile) == "table" and profile.addons and profile.addons.EllesmereUIUnitFrames)
+        local unitAddon = _G.EllesmereUIUnitFrames
+        ApplyUnitCastSettings(unitAddon and unitAddon.db and unitAddon.db.profile)
     end
 
     if not state and activeProfile then
@@ -2954,14 +3004,14 @@ function addonTable.BuildVisibilityUI(parentFrame)
             AddOption("Blizzi Interrupts", SetBlizziRoundThinBorders, GetBlizziRoundThinBorders, "Applies the OakUI round thin renderer to Blizzi Party Tools interrupt bars. Turning it off immediately falls back to Blizzi's own border settings.", rightX, -386, colWidth)
         end
         AddOption("EUI Frames/Bars", SetEllesmereRoundThinBorders, GetEllesmereRoundThinBorders, "Uses EUI native Corner Radius for Resource Bars, Unit Frames, and Raid/Party Frames. Solid, Glow, and Shadow styles are preserved.", leftX, -386 + roundedRowGap, colWidth)
-        AddOption("Damage Meters", SetDamageMeterRoundThinBorders, GetDamageMeterRoundThinBorders, "Applies the OakUI rounded border style to Ellesmere Damage Meters. Turning it off restores the base no-border Damage Meter look.", rightX, -386 + roundedRowGap, colWidth)
-        AddOption("Cast Bars", SetCastBarRoundThinBorders, GetCastBarRoundThinBorders, "Applies the OakUI very thin rounded border to Ellesmere cast bars, including unit-frame cast bars and the resource cast bar.", leftX, -386 + roundedRowGap * 2, colWidth)
-        AddOption("Boss Frames", SetBossFrameRoundThinBorders, GetBossFrameRoundThinBorders, "Applies the OakUI very thin rounded border to Ellesmere boss frames without enabling the full EUI Frames/Bars option.", rightX, -386 + roundedRowGap * 2, colWidth)
+        AddOption("Damage Meters", SetDamageMeterRoundThinBorders, GetDamageMeterRoundThinBorders, "Sets EUI native Corner Radius on Damage Meter rows and windows. Turning it off makes the corners square.", rightX, -386 + roundedRowGap, colWidth)
+        AddOption("Cast Bars", SetCastBarRoundThinBorders, GetCastBarRoundThinBorders, "Sets EUI native Corner Radius on unit-frame and resource cast bars. Solid, Glow, and Shadow styles are preserved.", leftX, -386 + roundedRowGap * 2, colWidth)
+        AddOption("Boss Frames", SetBossFrameRoundThinBorders, GetBossFrameRoundThinBorders, "Sets EUI native Corner Radius on boss frames without enabling the full EUI Frames/Bars option.", rightX, -386 + roundedRowGap * 2, colWidth)
         AddOption("Nameplates", SetNameplateRoundThinBorders, GetNameplateRoundThinBorders, "Uses EUI native Corner Radius for nameplates, including their cast bars on supported EUI versions. Disables Wrap Border Around Castbar while enabled.", leftX, -386 + roundedRowGap * 3, colWidth)
         if not addonTable.IsForever then
             AddOption("Boss Mods", SetBossModRoundThinBorders, GetBossModRoundThinBorders, "Applies removable OakUI very thin rounded borders to live DBM and BigWigs timer bars.", rightX, -386 + roundedRowGap * 3, colWidth)
         end
-        AddOption("Tracking Bars", SetTrackingBarRoundThinBorders, GetTrackingBarRoundThinBorders, "Applies the OakUI very thin rounded border to Ellesmere Tracking Bars. Turning it off restores their previous saved border settings.", leftX, -386 + roundedRowGap * 4, colWidth)
+        AddOption("Tracking Bars", SetTrackingBarRoundThinBorders, GetTrackingBarRoundThinBorders, "Sets EUI native Corner Radius on Tracking Bars. Turning it off restores their previous border style and makes the corners square.", leftX, -386 + roundedRowGap * 4, colWidth)
         if not addonTable.IsForever then
             AddOption("Dragon Riding", addonTable.SetOakRoundThinDragonRidingBorders, addonTable.GetOakRoundThinDragonRidingBorders, "Applies the OakUI very thin rounded border to Ellesmere's Dragon Riding bar cluster. The border follows the bars when EUI rebuilds or reanchors them.", rightX, -386 + roundedRowGap * 4, colWidth)
         end
