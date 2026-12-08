@@ -257,7 +257,7 @@ local function DisableLootMinimizeButton(frame)
         pcall(FCF_SetButtonSide, frame, "left", true)
     end
 
-    local buttonFrame = _G[name .. "ButtonFrame"]
+    local buttonFrame = frame.buttonFrame or _G[name .. "ButtonFrame"]
     if buttonFrame then
         -- Blizzard can fade/show the parent independently of its child.
         buttonFrame:SetAlpha(0)
@@ -271,7 +271,8 @@ local function DisableLootMinimizeButton(frame)
         end
     end
 
-    local minimizeButton = _G[name .. "MinimizeButton"]
+    local minimizeButton = buttonFrame and buttonFrame.minimizeButton
+        or _G[name .. "ButtonFrameMinimizeButton"]
     if not minimizeButton then
         return
     end
