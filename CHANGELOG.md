@@ -1,3 +1,7 @@
+## v2.7.16
+
+- Fixed the Loot chat minimize button reappearing and allowing the window to enter the minimized layout on Retail and WoW Forever.
+
 ## v2.7.15
 
 - Fixed rounded corners on resource and unit-frame cast bars by using EUI native appearance settings.

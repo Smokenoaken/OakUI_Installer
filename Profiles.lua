@@ -5,7 +5,7 @@ addonTable.Profiles = {}
 local P = addonTable.Profiles
 
 -- UPDATE THIS NUMBER FOR FUTURE RELEASES!
-P.VERSION = "2.7.15"
+P.VERSION = "2.7.16"
 P.BASE_UI_PROVIDER = "Ellesmere"
 
 -- ==========================================
@@ -127,6 +127,13 @@ P.PATREONS = {
 -- CHANGELOG HISTORY
 -- ==========================================
 P.CHANGELOG = {
+    {
+        version = "v2.7.16",
+        date = "December 7, 2026",
+        notes = {
+            "Fixed the Loot chat minimize button reappearing and allowing the window to enter the minimized layout on Retail and WoW Forever.",
+        }
+    },
     {
         version = "v2.7.15",
         date = "December 4, 2026",
