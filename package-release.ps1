@@ -46,6 +46,8 @@ $excludeNames = @(
 )
 
 $excludeFiles = @(
+    "HANDOFF.md",
+    "CLAUDE.md",
     ".pkgmeta",
     ".gitignore",
     "README.md",
