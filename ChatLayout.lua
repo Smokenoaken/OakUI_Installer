@@ -220,24 +220,24 @@ local function PlaceLootFrameAboveGeneral(lootFrame, generalFrame)
         return
     end
 
-    local generalLeft = generalFrame.GetLeft and generalFrame:GetLeft()
-    local generalTop = generalFrame.GetTop and generalFrame:GetTop()
     local generalWidth = generalFrame.GetWidth and generalFrame:GetWidth()
 
-    if not generalLeft or not generalTop or not generalWidth then
+    if not generalWidth then
         return
     end
 
     -- In 12.1, FCF_UpdateButtonSide treats an exact left edge (leftDist == 0)
     -- as the right-side button layout. Keep the Blizzard frame one physical
     -- pixel inside the edge; EUI's background still provides the visual flush.
-    local left = generalLeft + ScalePhysicalPixels(OAK_LOOT_LEFT_INSET_PP)
-    local bottom = generalTop + OAK_LOOT_BASE_GAP + OAK_LOOT_FLUSH_NUDGE
+    local left = ScalePhysicalPixels(OAK_LOOT_LEFT_INSET_PP)
+    local bottom = OAK_LOOT_BASE_GAP + OAK_LOOT_FLUSH_NUDGE
     local width = generalWidth
     local height = ScaleLayoutLength(OAK_LOOT_HEIGHT)
 
     BaseClearAllPoints(lootFrame)
-    BaseSetPoint(lootFrame, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", left, bottom)
+    -- Follow General after EUI/Edit Mode finishes moving it, rather than
+    -- retaining a snapshot of its potentially temporary screen coordinates.
+    BaseSetPoint(lootFrame, "BOTTOMLEFT", generalFrame, "TOPLEFT", left, bottom)
     BaseSetSize(lootFrame, width, height)
 
     return true
@@ -447,6 +447,20 @@ local function InstallOakLootFrameRepairHooks()
 
     if type(FCF_UpdateButtonSide) == "function" then
         hooksecurefunc("FCF_UpdateButtonSide", function(frame)
+            if IsOakLootFrame(frame) then
+                QueueOakLootFrameRepair()
+            end
+        end)
+    end
+    if type(FCF_RestorePositionAndDimensions) == "function" then
+        hooksecurefunc("FCF_RestorePositionAndDimensions", function(frame)
+            if IsOakLootFrame(frame) then
+                QueueOakLootFrameRepair()
+            end
+        end)
+    end
+    if type(FCF_StopDragging) == "function" then
+        hooksecurefunc("FCF_StopDragging", function(frame)
             if IsOakLootFrame(frame) then
                 QueueOakLootFrameRepair()
             end
