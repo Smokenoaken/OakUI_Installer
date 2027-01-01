@@ -46,14 +46,16 @@ local RAID_FRAME_CLAMP_PRESETS = {
 }
 local EXTRA_FRAMES_CONTAINER_NAME = "ERFExtraFramesContainer"
 local EXTRA_FRAMES_GAP = 5
-local DEFAULT_MINIMAP_SIZE = 210
-local OBJECTIVE_TRACKER_SCALE_NUDGE = 25
-local OBJECTIVE_TRACKER_GAP_BELOW_MINIMAP = 0
-local OBJECTIVE_TRACKER_1080P_MAX_HEIGHT = 550
-local OBJECTIVE_TRACKER_MIN_HEIGHT = 400
-local OBJECTIVE_TRACKER_MAX_HEIGHT = 1200
-local OBJECTIVE_TRACKER_DAMAGE_METER_GAP = 18
-local OBJECTIVE_TRACKER_1080P_FLOOR = 550
+local DEFAULT_MINIMAP_SIZE = 253
+local QUEST_TRACKER_KEY = "EQT_Tracker"
+local QUEST_TRACKER_WIDTH = 290
+local QUEST_TRACKER_MIN_HEIGHT = 150
+local QUEST_TRACKER_MAX_HEIGHT = 1200
+local QUEST_TRACKER_GAP_BELOW_MINIMAP = 2
+local QUEST_TRACKER_GAP_ABOVE_METERS = 6
+local QUEST_TRACKER_RETRY_DELAY = 2
+local QUEST_TRACKER_MAX_TRIES = 10
+local BOTTOM_BAR_HEIGHT = 25
 local QUEUE_STATUS_CORNER_INSET = 22
 local DBM_HUGE_TARGET_AURA_CLEARANCE = 22
 local DBM_HUGE_BAR_TARGET_GAP = 16
@@ -368,42 +370,6 @@ local function EdgeMarginForPreset(preset)
     return EDGE_MARGIN
 end
 
-local function ComputeObjectiveTrackerTopRightOffset(preset)
-    local margin = EdgeMarginForPreset(preset)
-    local scaleFactor = LayoutSizeScaleForPreset(preset)
-    local minimapOffset = DEFAULT_MINIMAP_SIZE + ((scaleFactor - 1) * OBJECTIVE_TRACKER_SCALE_NUDGE)
-    return 0, -(margin + minimapOffset + OBJECTIVE_TRACKER_GAP_BELOW_MINIMAP)
-end
-
-local function ComputeObjectiveTrackerMaxHeight(preset)
-    preset = preset or addonTable.GetOakLayoutPreset()
-    local height = tonumber(preset and preset.height) or BASE_HEIGHT
-    local scale = tonumber(preset and preset.scale) or BASE_UI_SCALE
-    if height <= 0 then height = BASE_HEIGHT end
-    if scale <= 0 then scale = BASE_UI_SCALE end
-
-    local scaledFallback = OBJECTIVE_TRACKER_1080P_MAX_HEIGHT
-        * (height / 1080)
-        * (BASE_UI_SCALE / scale)
-    local _, objectiveY = ComputeObjectiveTrackerTopRightOffset(preset)
-    local trackerTopOffset = math.abs(tonumber(objectiveY) or 0)
-    local meterStackHeight = 0
-
-    for index, rows in pairs(DAMAGE_METER_VISIBLE_ROWS) do
-        meterStackHeight = meterStackHeight + ComputeDamageMeterHeightForRows(nil, rows, preset)
-    end
-
-    local availableHeight = height - trackerTopOffset - meterStackHeight - OBJECTIVE_TRACKER_DAMAGE_METER_GAP
-    if height <= 1080 then
-        availableHeight = math.max(availableHeight, OBJECTIVE_TRACKER_1080P_FLOOR)
-        availableHeight = math.min(availableHeight, scaledFallback)
-    elseif availableHeight <= OBJECTIVE_TRACKER_MIN_HEIGHT then
-        availableHeight = scaledFallback
-    end
-
-    return math.floor(math.max(OBJECTIVE_TRACKER_MIN_HEIGHT, math.min(OBJECTIVE_TRACKER_MAX_HEIGHT, availableHeight)) + 0.5)
-end
-
 local function PatchMinimapPosition(profile)
     local margin = EdgeMarginForPreset()
     local minimap = profile
@@ -548,6 +514,98 @@ local function PatchDamageMeterWindowSizes(profile, preset)
     end
 
     return changed
+end
+
+-- ==========================================
+-- QUEST TRACKER
+-- ==========================================
+local function ClampQuestTrackerHeight(height)
+    return math.floor(math.max(QUEST_TRACKER_MIN_HEIGHT, math.min(QUEST_TRACKER_MAX_HEIGHT, height)))
+end
+
+-- How far below the top of the screen the quest list starts, and how tall it may
+-- grow: from the minimap down to the top damage meter. Uses what was last
+-- measured on this screen, and until then works it out from the profile.
+local function GetQuestTrackerFit(profile, preset)
+    local scale = tonumber(preset and preset.scale) or BASE_UI_SCALE
+    local uiHeight = installSetsScale and UI_BASE_HEIGHT / scale or UIParent:GetHeight()
+    local mapSize = GetProfileMinimapSize(profile)
+    local fit = EnsureDB().questTracker
+    if fit and math.abs(fit.uiHeight - uiHeight) < 1 and fit.mapSize == mapSize then return fit.top, fit.height end
+
+    local top = EdgeMarginForPreset(preset) + mapSize + QUEST_TRACKER_GAP_BELOW_MINIMAP
+    local bottom = BOTTOM_BAR_HEIGHT
+    local dm = GetDamageMeterSettings(profile)
+    for _, window in ipairs(type(dm) == "table" and type(dm.windows) == "table" and dm.windows or {}) do
+        bottom = bottom + (tonumber(window.height) or 0)
+    end
+    return top, ClampQuestTrackerHeight(uiHeight - top - bottom - QUEST_TRACKER_GAP_ABOVE_METERS)
+end
+
+-- Unlock Mode never saves a place from this corner, so one that is there is OakUI's.
+local function IsOakQuestTrackerPosition(pos)
+    return type(pos) == "table" and pos.point == "TOPRIGHT" and pos.relPoint == "TOPRIGHT" and tonumber(pos.x) == 0
+end
+
+-- EUI takes a place from Blizzard's tracker when a profile has none, and sets
+-- customDock once the player moves the list. OakUI's Forever profiles used to
+-- carry one fixed place.
+local function IsQuestTrackerUnplaced(quests)
+    local pos = quests.customPos
+    if type(pos) ~= "table" then return true end
+    if pos.point ~= "TOPLEFT" or pos.relPoint ~= "BOTTOMLEFT" then return false end
+    if addonTable.IsForever then return pos.x == 1854 and pos.y == 958 end
+    -- A taken place is in whole units.
+    return quests.customDock ~= true and pos.x == math.floor(pos.x) and pos.y == math.floor(pos.y)
+end
+
+-- Unlock Mode can save the spot OakUI chose in its own form, without a move.
+local function IsSameQuestTrackerSpot(quests)
+    local pos, fit = quests.customPos, EnsureDB().questTracker
+    if not fit or quests._oakHeight == nil or type(pos) ~= "table" or pos.point ~= "TOPLEFT" or pos.relPoint ~= "BOTTOMLEFT" then return false end
+    local right = (tonumber(pos.x) or 0) + (tonumber(quests.customWidth) or 0)
+    return math.abs(right - UIParent:GetWidth()) < 1.5 and math.abs((tonumber(pos.y) or 0) - (fit.uiHeight - fit.top)) < 1.5
+end
+
+local function IsQuestTrackerLinked(profile)
+    local function Has(anchors) return type(anchors) == "table" and anchors[QUEST_TRACKER_KEY] ~= nil end
+    if Has(profile.unlockLayout and profile.unlockLayout.anchors) then return true end
+    local db = _G.EllesmereUIDB
+    local active = type(db) == "table" and type(db.profiles) == "table" and db.profiles[GetActiveEllesmereProfileName()]
+    return active == profile and Has(db.unlockAnchors)
+end
+
+local function PatchQuestTracker(profile, preset)
+    local module = profile.addons and profile.addons.EllesmereUIQuestTracker
+    local quests = type(module) == "table" and module.questTracker
+    if type(quests) ~= "table" or quests.customGrowUp == true or IsQuestTrackerLinked(profile) then return false end
+    local isOurs = IsOakQuestTrackerPosition(quests.customPos)
+    if not isOurs and not IsQuestTrackerUnplaced(quests) and not IsSameQuestTrackerSpot(quests) then return false end
+
+    local top, height = GetQuestTrackerFit(profile, preset)
+    local changed = false
+    if not isOurs or math.abs((tonumber(quests.customPos.y) or 0) + top) >= 0.5 then
+        quests.customPos = { point = "TOPRIGHT", relPoint = "TOPRIGHT", x = 0, y = -top }
+        changed = true
+    end
+    -- A height the player picked since stays.
+    if quests._oakHeight == nil or quests.customMaxHeight == quests._oakHeight then
+        changed = changed or quests.customMaxHeight ~= height
+        quests.customMaxHeight, quests._oakHeight = height, height
+    end
+    -- Keeps Blizzard's scenario and delve steps on the list, in the Edit Mode layout too.
+    if not addonTable.IsForever and quests.customDock ~= true then
+        quests.customDock = true
+        changed = true
+    end
+    return changed
+end
+
+-- Whether a quest list setting is only what OakUI fitted to this screen.
+function addonTable.IsOakQuestTrackerFit(path, quests)
+    if path[1] ~= "questTracker" or type(quests) ~= "table" then return false end
+    if path[2] == "customPos" then return IsOakQuestTrackerPosition(quests.customPos) end
+    return path[2] == "customMaxHeight" and quests._oakHeight ~= nil and quests.customMaxHeight == quests._oakHeight
 end
 
 function addonTable.ApplyOakDamageMeterRowLayout(db)
@@ -778,6 +836,7 @@ local function PatchProfileLayout(profile, preset, offsetX)
     local changed = PatchMinimapPosition(profile)
     changed = PatchQueueStatusPosition(profile, preset) or changed
     changed = PatchDamageMeterWindowSizes(profile, preset) or changed
+    changed = PatchQuestTracker(profile, preset) or changed
     changed = PatchDragonRidingProfile(profile) or changed
     changed = PatchDamageMeterAnchor(profile.unlockLayout and profile.unlockLayout.anchors, preset, offsetX) or changed
     changed = PatchUnlockOverrideStore(profile.specUnlockOverrides, preset, offsetX) or changed
@@ -1111,6 +1170,103 @@ function addonTable.ScheduleOakDBMHugeBarsToTarget(profileName)
     ScheduleDBMHugeBars(profileName, 1)
 end
 
+-- Left, right, top and bottom of an element in UIParent units.
+local function GetElementRect(key, frame)
+    local registry = _G.EllesmereUI and _G.EllesmereUI._unlockRegisteredElements
+    local elem = registry and registry[key]
+    if elem and type(elem.isHidden) == "function" then
+        local ok, hidden = pcall(elem.isHidden, key)
+        if ok and hidden then return end
+    end
+    frame = ResolveUnlockFrame(key) or frame
+    if not (frame and frame.GetRect) then return end
+    local left, bottom, width, height = frame:GetRect()
+    if not (left and bottom and width and height) then return end
+    local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+    return left * scale, (left + width) * scale, (bottom + height) * scale, bottom * scale
+end
+
+-- Measures the minimap and the damage meters where they really are. Anything
+-- that is not in the quest list's column is ignored. The second result is false
+-- while a meter has no place yet: EUI builds them one a frame after the login.
+local function MeasureQuestTrackerFit(profile)
+    local uiWidth, uiHeight = UIParent:GetWidth(), UIParent:GetHeight()
+    local column = uiWidth - QUEST_TRACKER_WIDTH
+    local top = 0
+    local _, right, _, mapBottom = GetElementRect("EBS_Minimap", _G.Minimap)
+    if right and right > column and mapBottom > uiHeight / 2 then top = uiHeight - mapBottom end
+    top = top + QUEST_TRACKER_GAP_BELOW_MINIMAP
+
+    local bottom, isComplete = 0, true
+    local function StopAbove(key)
+        local _, elementRight, elementTop = GetElementRect(key)
+        if elementRight and elementRight > column and elementTop <= uiHeight - top - QUEST_TRACKER_MIN_HEIGHT then
+            bottom = math.max(bottom, elementTop)
+        end
+        return elementRight ~= nil
+    end
+    StopAbove("EDB_2")
+    if C_AddOns.IsAddOnLoaded("EllesmereUIDamageMeters") then
+        local dm = GetDamageMeterSettings(profile)
+        for index = 1, math.max(1, type(dm) == "table" and tonumber(dm.windowCount) or 1) do
+            isComplete = StopAbove("EDM_Win" .. index) and isComplete
+        end
+    end
+    return {
+        uiHeight = uiHeight,
+        mapSize = GetProfileMinimapSize(profile),
+        top = math.floor(top + 0.5),
+        height = ClampQuestTrackerHeight(uiHeight - top - bottom - QUEST_TRACKER_GAP_ABOVE_METERS),
+    }, isComplete
+end
+
+-- Places the quest list on the profile in use and on every OakUI profile. One
+-- the player moved or linked in Unlock Mode is left alone. Without a measured
+-- fit it is worked out from the profile.
+local function PlaceQuestTracker(db, activeName, active, fit)
+    local preset = addonTable.GetOakLayoutPreset()
+    EnsureDB().questTracker = fit
+    for name, profile in pairs(db.profiles) do
+        if type(profile) == "table" and (name == activeName or GetProfileRole(name)) then PatchQuestTracker(profile, preset) end
+    end
+
+    local module = _G.EllesmereUI._ModuleNS and _G.EllesmereUI._ModuleNS.EllesmereUIQuestTracker
+    local stored = active.addons and active.addons.EllesmereUIQuestTracker and active.addons.EllesmereUIQuestTracker.questTracker
+    local live = _G._EQT_DB and _G._EQT_DB.profile and _G._EQT_DB.profile.questTracker
+    if not (stored and live and module and module.EQT and module.EQT.SyncPosition) then return end
+    if live ~= stored then
+        for _, key in ipairs({ "customPos", "customMaxHeight", "customDock", "_oakHeight" }) do live[key] = stored[key] end
+    end
+    if IsOakQuestTrackerPosition(live.customPos) then pcall(module.EQT.SyncPosition) end
+end
+
+-- Measures until two looks in a row agree, because after a long loading screen
+-- the meters may not exist yet, or may still be on their way to their place.
+local questTrackerFitNumber = 0
+local function FitQuestTracker()
+    questTrackerFitNumber = questTrackerFitNumber + 1
+    local number, tries, previous = questTrackerFitNumber, 0, nil
+    local function Try()
+        if number ~= questTrackerFitNumber then return end
+        tries = tries + 1
+        local db = _G.EllesmereUIDB
+        local activeName = GetActiveEllesmereProfileName()
+        local active = type(db) == "table" and type(db.profiles) == "table" and db.profiles[activeName]
+        if type(active) == "table" and not InCombatLockdown() and not _G.EllesmereUI._unlockActive then
+            local fit, isComplete = MeasureQuestTrackerFit(active)
+            if isComplete then
+                PlaceQuestTracker(db, activeName, active, fit)
+                if previous and previous.top == fit.top and previous.height == fit.height then return end
+                previous = fit
+            elseif tries == QUEST_TRACKER_MAX_TRIES then
+                PlaceQuestTracker(db, activeName, active)
+            end
+        end
+        if tries < QUEST_TRACKER_MAX_TRIES then C_Timer.After(QUEST_TRACKER_RETRY_DELAY, Try) end
+    end
+    Try()
+end
+
 local function ComputeLiveDamageMeterOffset()
     if not UIParent then return nil end
     local child = ResolveUnlockFrame("EDM_Win1")
@@ -1257,7 +1413,10 @@ function addonTable.ApplyOakDamageMeterPlacementAfterReload()
     local anchors = db and db.unlockAnchors
     -- Only finish an installed Oak meter stack, never create one for other profiles.
     local anchor = anchors and anchors.EDM_Win1
-    if not anchor or anchor.target ~= "EDB_2" or anchor.side ~= "TOP" then return true end
+    if not anchor or anchor.target ~= "EDB_2" or anchor.side ~= "TOP" then
+        FitQuestTracker()
+        return true
+    end
     if InCombatLockdown and InCombatLockdown() then return false end
     local name = GetActiveEllesmereProfileName()
     local offsetX = ComputeLiveDamageMeterOffset()
@@ -1284,6 +1443,7 @@ function addonTable.ApplyOakDamageMeterPlacementAfterReload()
     local EUI = _G.EllesmereUI
     if not (EUI and type(EUI.ReapplyOwnAnchor) == "function") then return false end
     for index = 1, 3 do EUI.ReapplyOwnAnchor("EDM_Win" .. index) end
+    FitQuestTracker()
     return true
 end
 
@@ -1380,13 +1540,18 @@ local function ReplaceEditModeRecord(layoutString, systemID, systemIndex, point,
     return adjusted:sub(2)
 end
 
+local function GetActiveProfile()
+    local db = _G.EllesmereUIDB
+    return type(db) == "table" and type(db.profiles) == "table" and db.profiles[GetActiveEllesmereProfileName()] or nil
+end
+
 function addonTable.ApplyOakEditModeLayoutAdjustmentsString(layoutString)
     local preset = addonTable.GetOakLayoutPreset()
     local margin = EdgeMarginForPreset(preset)
-    local objectiveX, objectiveY = ComputeObjectiveTrackerTopRightOffset(preset)
+    local top = GetQuestTrackerFit(GetActiveProfile(), preset)
     layoutString = ReplaceEditModeRecord(layoutString, 6, 0, 0, 0, "UIParent", margin, -margin)
     layoutString = ReplaceEditModeRecord(layoutString, 6, 1, 0, 6, "BuffFrame", 0, -4)
-    layoutString = ReplaceEditModeRecord(layoutString, 12, -1, 2, 2, "UIParent", objectiveX, objectiveY)
+    layoutString = ReplaceEditModeRecord(layoutString, 12, -1, 2, 2, "UIParent", 0, -top)
     return layoutString
 end
 
@@ -1411,29 +1576,13 @@ local function UpsertEditModeSetting(settings, settingID, value)
     return true
 end
 
-local function CapLargestNumericSetting(settings, maxValue)
-    if type(settings) ~= "table" then return false end
-    local target
-    local targetValue = -math.huge
-    for _, settingInfo in ipairs(settings) do
-        local value = tonumber(settingInfo and settingInfo.value)
-        if value and value >= OBJECTIVE_TRACKER_MIN_HEIGHT and value > targetValue then
-            target = settingInfo
-            targetValue = value
-        end
-    end
-    if target and targetValue > maxValue then
-        target.value = maxValue
-        return true
-    end
-    return false
-end
-
 function addonTable.ApplyOakEditModeLayoutAdjustmentsInfo(layoutInfo)
     if type(layoutInfo) ~= "table" or type(layoutInfo.systems) ~= "table" then return false end
 
     local preset = addonTable.GetOakLayoutPreset()
-    local maxHeight = ComputeObjectiveTrackerMaxHeight(preset)
+    local _, height = GetQuestTrackerFit(GetActiveProfile(), preset)
+    -- Edit Mode counts its height in steps of 10 from 400.
+    local heightValue = math.floor((math.max(400, math.min(1000, height)) - 400) / 10)
     local objectiveSystem = Enum and Enum.EditModeSystem and Enum.EditModeSystem.ObjectiveTracker or 12
     local heightSetting = GetObjectiveTrackerHeightSetting()
     local changed = false
@@ -1441,8 +1590,7 @@ function addonTable.ApplyOakEditModeLayoutAdjustmentsInfo(layoutInfo)
     for _, sysInfo in ipairs(layoutInfo.systems) do
         if sysInfo.system == objectiveSystem and sysInfo.systemIndex == -1 then
             sysInfo.settings = sysInfo.settings or {}
-            changed = UpsertEditModeSetting(sysInfo.settings, heightSetting, maxHeight) or changed
-            changed = CapLargestNumericSetting(sysInfo.settings, maxHeight) or changed
+            changed = UpsertEditModeSetting(sysInfo.settings, heightSetting, heightValue) or changed
             break
         end
     end
@@ -1516,6 +1664,8 @@ function addonTable.ApplyOakEllesmereLayoutAdjustments(db, profileName, role)
     if changed then
         RefreshEllesmereLayout()
         ScheduleLiveDamageMeterOffset(db, profileName, preset, role)
+        -- After the last look at the meters, and after an update put back what was not picked.
+        C_Timer.After(1.4, FitQuestTracker)
     elseif extraChanged then
         RefreshEllesmereRaidFramesOnly()
     end
@@ -1608,11 +1758,12 @@ local function RefitToScreen()
     FitDamageMeters(fit and fit.uiWidth)
     local preset = StoreLayoutPreset((DetectRecommendedPreset()))
     ApplyLiveRaidFrameClamp(_G.EllesmereUIDB, GetActiveEllesmereProfileName(), preset)
+    FitQuestTracker()
     EnsureDB().fit = DescribeCurrentScreen()
 end
 
 StaticPopupDialogs["OAKUI_REFIT"] = {
-    text = "Your screen is now %s.\n\nMove OakUI's damage meters and raid frames to fit it? Your UI scale and anything you placed yourself stay as they are.",
+    text = "Your screen is now %s.\n\nMove OakUI's damage meters, raid frames and quest tracker to fit it? Your UI scale and anything you placed yourself stay as they are.",
     button1 = "Refit",
     button2 = "Not now",
     OnAccept = RefitToScreen,
@@ -1646,11 +1797,13 @@ local function CheckScreen()
         db.fit = now
         -- Same screen as before, so this only repairs the old estimate.
         FitDamageMeters()
+        FitQuestTracker()
         return
     end
     if fit.declined == now.key then return end
     if FitDamageMeters(fit.uiWidth, true) == 0 and not RaidFramesOffScreen() then
         StoreLayoutPreset((DetectRecommendedPreset()))
+        FitQuestTracker()
         db.fit = now
         return
     end

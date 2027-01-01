@@ -106,10 +106,13 @@ function addonTable.AssignOakEllesmereProfilesToSpecs(dpsProfileName, healerProf
 
     local currentSpec = GetCurrentEllesmereSpecKey()
     local currentProfile = currentSpec and db.specProfiles[tonumber(currentSpec) or currentSpec]
-    if currentProfile and db.profiles and db.profiles[currentProfile] then
+    if not (currentProfile and db.profiles and db.profiles[currentProfile]) then currentProfile = dpsProfileName end
+    if currentProfile and currentProfile ~= db.activeProfile and db.profiles and db.profiles[currentProfile] then
+        -- EllesmereUI has to switch by itself. It saves the positions on screen into
+        -- the profile that is active, so naming another one first mixes up the two.
+        local EUI = _G.EllesmereUI
+        if EUI and type(EUI.SwitchProfile) == "function" then pcall(EUI.SwitchProfile, currentProfile) end
         db.activeProfile = currentProfile
-    elseif dpsProfileName and db.profiles and db.profiles[dpsProfileName] then
-        db.activeProfile = dpsProfileName
     end
     if db.activeProfile then
         db.lastNonSpecProfile = db.activeProfile

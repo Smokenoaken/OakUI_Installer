@@ -269,6 +269,23 @@ local function WithoutFit(link, element)
     return copy
 end
 
+-- Installing both roles with spec switching on used to save the Healer places of
+-- the party and raid frames into the Tank/DPS profile. A Tank/DPS profile that
+-- still has them did not get them from the player.
+local healerLinks
+local function IsHealerPlace(role, key, path, live)
+    if role ~= "dps" or key ~= "layout" or path[1] ~= "anchors" or type(live) ~= "table" then return false end
+    if path[2] ~= "RF_PartyFrames" and path[2] ~= "RF_RaidFrames" then return false end
+    if not healerLinks then
+        local healer = _G.EllesmereUI.DecodeImportString(GetEncodedProfile("heals"))
+        healerLinks = healer and healer.data.unlockLayout and healer.data.unlockLayout.anchors or {}
+    end
+    local link = healerLinks[path[2]]
+    return type(link) == "table" and link.target == live.target and link.side == live.side
+        and math.abs((tonumber(link.offsetY) or 0) - (tonumber(live.offsetY) or 0)) <= 2
+        and (FITTED_LINKS[path[2]] or math.abs((tonumber(link.offsetX) or 0) - (tonumber(live.offsetX) or 0)) <= 2) and true or false
+end
+
 local function GetShippedPart(data, key)
     if key == "layout" then
         local layout = data.unlockLayout or {}
@@ -481,6 +498,10 @@ local function IsOakChatPlace(key, path, before, live)
         and math.abs((tonumber(size.w) or 0) - 478) < 1 and math.abs((tonumber(size.h) or 0) - 149) < 1
 end
 
+local function IsOakTrackerPlace(key, path, live)
+    return key == "EllesmereUIQuestTracker" and addonTable.IsOakQuestTrackerFit(path, live.questTracker)
+end
+
 local function ReadSetting(value, path)
     for _, piece in ipairs(path) do
         if type(value) ~= "table" then return nil end
@@ -499,12 +520,25 @@ local function SettleFit(profileName, record, data)
         local expected = GetShippedPart(fitted, key)
         local current = GetLivePart(profileName, key)
         Walk(shipped, shipped, current, {}, function(path, _, before, live)
-            local isFit = IsFittedPath(key, path) or IsOakChatPlace(key, path, before, current) or Same(ReadSetting(expected, path), live)
+            local isFit = IsFittedPath(key, path) or IsOakChatPlace(key, path, before, current) or IsOakTrackerPlace(key, path, current) or Same(ReadSetting(expected, path), live)
             -- Sizes snap to whole pixels.
             if type(before) == "number" and type(live) == "number" and before > 50 and math.abs(before - live) < 1 then isFit = true end
             if isFit then record.settled[GetPathKey(key, path)] = { DeepCopy(live) } end
         end)
     end
+end
+
+-- Notes where OakUI put the extra tank frames after the raid frames moved.
+local function SettleTankFrames(profileName, record, data)
+    local key = "EllesmereUIRaidFrames"
+    local shipped = GetShippedPart(data, key)
+    for pathKey in pairs(record.settled) do
+        if pathKey:find(key .. "\30extraFrames\30free[PR]") then record.settled[pathKey] = nil end
+    end
+    Walk(shipped, shipped, GetLivePart(profileName, key), {}, function(path, _, _, live)
+        if IsFittedPath(key, path) then record.settled[GetPathKey(key, path)] = { DeepCopy(live) } end
+    end)
+    record.refit = nil
 end
 
 -- Works through one version a frame, then calls done. A part too far from every
@@ -618,6 +652,9 @@ function addonTable.CaptureOakImportBaseline()
             elseif not record.settled then
                 local payload = GetOldPayload(record)
                 if payload then Settle(profileName, record, payload.data) end
+            elseif record.refit then
+                local payload = GetOldPayload(record)
+                if payload then SettleTankFrames(profileName, record, payload.data) end
             end
         end
         MatchUnrecorded(function()
@@ -865,7 +902,8 @@ function addonTable.GetOakUpdate(profileName, role)
                 Walk(GetShippedPart(old.data, key), shipped, live, {}, function(path, before, after, current)
                     -- OakUI never set it, so there is no OakUI version to go back to.
                     -- The chat window's size is the exception, because its place depends on it.
-                    if before == nil and after == nil and not (key == "EllesmereUIChat" and path[2] == "chatSize") or DoesNothing(key, path) then return end
+                    if before == nil and after == nil and not (key == "EllesmereUIChat" and path[2] == "chatSize") or DoesNothing(key, path)
+                        or IsOakTrackerPlace(key, path, live) then return end
                     local pathKey, raw = GetPathKey(key, path), current
                     local base = before
                     if settled[pathKey] then base = settled[pathKey][1] end
@@ -875,9 +913,13 @@ function addonTable.GetOakUpdate(profileName, role)
                     local oak, mine = not Same(before, after), not Same(base, current) and not IsOakChatPlace(key, path, before, live)
                     -- Left out because it is the default, not because the player changed it.
                     if raw == nil and not isComplete then mine = false end
+                    if record.refit and IsFittedPath(key, path) then mine = false end
+                    local isMisplaced = after ~= nil and IsHealerPlace(role, key, path, raw)
+                    if isMisplaced then oak, mine = true, false end
                     if oak or mine then
                         update.rows[#update.rows + 1] = {
                             part = part, key = pathKey, path = DeepCopy(path), live = DeepCopy(raw), new = after, oak = oak, mine = mine,
+                            misplaced = isMisplaced or nil,
                         }
                     end
                 end)
@@ -885,7 +927,7 @@ function addonTable.GetOakUpdate(profileName, role)
             else
                 local row = { part = part, key = key, count = 0, oak = true, mine = true, changes = {} }
                 Walk(nil, shipped, live, {}, function(path, _, after, current)
-                    if DoesNothing(key, path) then return end
+                    if DoesNothing(key, path) or IsOakTrackerPlace(key, path, live) then return end
                     if key == "layout" and (after == nil
                         or path[1] == "anchors" and Same(WithoutFit(after, path[2]), WithoutFit(current, path[2]))) then return end
                     row.count = row.count + 1
@@ -981,7 +1023,7 @@ function addonTable.ApplyOakUpdate(update, pickedRows)
         end
     end
 
-    local specs, hasSpecs, moved = {}, false, false
+    local specs, hasSpecs, moved, refit = {}, false, false, nil
     for _, row in ipairs(settings) do
         if picked[row] and row.spec then specs[row.spec], hasSpecs = update.new.data.cdmSpells[row.spec], true end
     end
@@ -992,6 +1034,18 @@ function addonTable.ApplyOakUpdate(update, pickedRows)
             local changes = row.changes or { row }
             WriteToSyncedRole(profileName, row.part.key, changes)
             for _, change in ipairs(changes) do WriteSetting(profileName, row.part.key, change.path, change.new) end
+            if row.misplaced and row.path[2] == "RF_RaidFrames" then
+                -- The extra tank frames stand next to the raid frames and were placed from there.
+                local extra = ReadSetting(update.new.data, { "addons", "EllesmereUIRaidFrames", "extraFrames" })
+                for _, name in ipairs({ "freePos", "freeRect" }) do
+                    if extra and extra[name] then WriteSetting(profileName, "EllesmereUIRaidFrames", { "extraFrames", name }, extra[name]) end
+                end
+                refit = true
+            end
+            if row.part.key == "layout" and row.path and row.path[1] == "anchors" and db.activeProfile == profileName
+                and type(EUI.ReapplyOwnAnchor) == "function" then
+                pcall(EUI.ReapplyOwnAnchor, row.path[2])
+            end
             moved = moved or row.count ~= nil or row.part.key == "layout"
                 or row.part.key == "EllesmereUIDamageMeters" and tostring(row.path[#row.path]):lower():find("width", 1, true) ~= nil
                 or type(row.new) == "table" and row.new.x ~= nil
@@ -1026,6 +1080,8 @@ function addonTable.ApplyOakUpdate(update, pickedRows)
         if not rows[part.key] and not (update.practice and part.key == "EllesmereUIBags") then record.parts[part.key] = true end
     end
     record.versions = nil
+    -- OakUI moves the tank frames for another second. Where they end up is noted at the next login.
+    record.refit = record.refit or refit
     record.text, record.role, record.settled, record.spells = update.text, update.role, {}, record.spells or {}
     for key in pairs(record.parts) do
         local shipped = GetShippedPart(update.new.data, key)

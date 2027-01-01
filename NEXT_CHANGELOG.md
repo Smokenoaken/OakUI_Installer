@@ -42,3 +42,5 @@ Colors are one row in the update list, and opacity is shown as a percentage
 Left the old Friends List settings out of updates, because EllesmereUI no longer uses them
 Fixed rounded corners on EllesmereUI's Kick Tracker bars, and renamed the option to match
 Added a Threat meter option on Forever that rounds EllesmereUI's threat meter to match your corner radius
+Fixed the quest tracker sitting too low after an install. It now fits between the minimap and the top damage meter on any resolution and UI scale, and stays put if you move it yourself
+Fixed installing both Retail profiles with spec switching giving Tank/DPS the Healer places for party and raid frames, and the Update page offers the right places to anyone who has the wrong ones

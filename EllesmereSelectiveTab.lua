@@ -121,6 +121,9 @@ local function GetHelp(row)
     if row.setup then return row.help end
     if row.spec then return "Which spells the Cooldown Manager shows for this specialization, and in what order." end
     if row.count then return "OakUI can't tell which of these you changed yourself. Ticking this replaces all of them with OakUI's." end
+    if row.misplaced then
+        return "Where these frames sit on your screen. An earlier OakUI install gave your Tank/DPS profile the Healer places by mistake. This puts them back."
+    end
     if row.part.key == "layout" then
         return row.path[1] == "anchors" and "Where this piece sits on your screen." or "Keeps this piece the same size as another one."
     end

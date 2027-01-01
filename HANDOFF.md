@@ -25,11 +25,12 @@ Updated 2027-01-01. See CLAUDE.md for live paths and procedures. The full 2026-1
 - SettingInfo.lua holds EllesmereUI option names and our own explanations. A few hundred rarer settings have no explanation and say so.
 - Settings OakUI never shipped are not listed. Friends List is skipped because EllesmereUI 10.2.9 retired that module. Its data is still in the strings and can go at the next rebuild.
 - Tank/DPS and Healer differ only in party and raid frames. Players can opt out of keeping them the same.
+- Never set EllesmereUIDB.activeProfile without EllesmereUI.SwitchProfile first. EllesmereUI saves the positions on screen into the active profile, so naming another one early put the Healer party and raid places into Tank/DPS. Update offers the right places to a Tank/DPS profile that still has the Healer ones. The owner confirmed them back in place on Retail on 2027-01-01.
 - Strings must not hold Mythic+ times, recently used consumables, or bag contents, order or categories. Scan decoded strings for character and realm names before committing new ones.
 
 ## Next work
 
-1. Before a release, test in both clients what has no specific in-game report: a full install, a selective update with the section buttons and color rows, alt setup, the talent switch on Forever, the refit prompt, and the Kick Tracker and threat meter corners in a real fight.
+1. Before a release, test in both clients what has no specific in-game report: a full install, a selective update with the section buttons and color rows, alt setup, the talent switch on Forever, the refit prompt, the Kick Tracker and threat meter corners in a real fight, and the quest tracker placement on Forever (on 2027-01-01 the owner reported it fixed in game, without saying which client; the screenshots were from Retail). LayoutTransform.lua saves it as a TOPRIGHT `customPos` in EllesmereUI's quest tracker settings; any other saved point is the player's own, except the place EllesmereUI takes from Blizzard's tracker and the old fixed Forever one.
 2. Rebuild the strings from the owner's saved settings when the owner asks. Open question: whether Cooldown Manager spell lists belong in them.
 
 ## What shipped and why
