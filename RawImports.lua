@@ -19,12 +19,11 @@ local function GetTexts()
 end
 
 Kit.Page("raw", function(page)
-    Kit.PageTitle(page, "Copy profile text")
-    Kit.Text(page, 15, "soft", "Only needed when the installer can't import something for you.", 640):SetPoint("TOPLEFT", 44, -82)
+    Kit.PageTitle(page, "Copy profile text", "Only needed when the installer can't import something for you")
     for index, entry in ipairs(GetTexts()) do
         local row = CreateFrame("Frame", nil, page)
         row:SetSize(WIDTH, 66)
-        row:SetPoint("TOPLEFT", 44, -118 - (index - 1) * 66)
+        row:SetPoint("TOPLEFT", 44, -94 - (index - 1) * 66)
         Kit.Rule(row, "BOTTOM")
         Kit.Text(row, 15, "text", entry[1]):SetPoint("TOPLEFT", 0, -12)
         Kit.Text(row, 13, "soft", entry[2]):SetPoint("TOPLEFT", 0, -36)

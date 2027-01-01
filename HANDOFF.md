@@ -3,14 +3,15 @@ Updated 2027-01-01. See CLAUDE.md for live paths and procedures. The full 2026-1
 
 ## Current state
 
-- main holds the redesign below. It is not released. Both TOCs still say 2.7.16. NEXT_CHANGELOG.md holds the notes for the next release.
-- The owner used it in both clients during development and approved merging on 2027-01-01, but not releasing.
+- The redesign below ships as v2.8.0, which the owner approved for release on 2027-01-01.
+- The owner used it in both clients during development and confirmed the new window look in game.
 - Retail and Forever hold the same runtime files. Retail alone has the files listed under Keep both installations aligned in CLAUDE.md, plus build-profile-history.lua.
 - A push to main published nothing on 2026-12-31: CurseForge showed no file for it. Tags publish to CurseForge, Wago and Discord.
 
 ## What the redesign changed
 
-- Window: oak and gold with a side menu (Widgets.lua holds the shared parts). Pages are Home, Install, Update, Tweaks, Help and Changelog, with a tour after the first install.
+- Window: built to look like OAK LFG Sorter's modern theme, at the owner's request: icon rail, header art with a tree, flat boxes and a see-through background. Widgets.lua holds the shared parts and the themes. The styles, accents, header art and most icons come from LFG Sorter (its Init.lua, Modern.lua and Media), so compare the two when that addon's theme changes. Color everything through Kit.Tint or Kit.Shape, never SetTextColor or SetColorTexture, or it will not follow a theme change. The choice is saved in OakUI_DB.theme.
+- Pages are Home, Install, Update, Alts, Tweaks, Theme, Help and Changelog, with a tour after the first install. New picture files need a full game restart, not a reload.
 - Tweaks come from one list, GetOakTweaks in Visibility.lua. Each is tagged as an OakUI exclusive, an EllesmereUI setting, both, or a WoW setting. Keep the tags true when EllesmereUI gains a setting.
 - Chat: the player picks a separate Loot window, a Loot tab or the WoW default. With a Loot window the input box stays on the main window. Do not hook Blizzard FCF_ functions, because that breaks whisper windows and tab menus. Do not rewrite EllesmereUI chat settings at login. The one exception upgrades the old CENTER chat position that had no saved size.
 - Screen fit: only an install sets the UI scale. A later change of resolution or scale offers a refit.
@@ -30,7 +31,7 @@ Updated 2027-01-01. See CLAUDE.md for live paths and procedures. The full 2026-1
 
 ## Next work
 
-1. Before a release, test in both clients what has no specific in-game report: a full install, a selective update with the section buttons and color rows, alt setup, the talent switch on Forever, the refit prompt, the Kick Tracker and threat meter corners in a real fight, and the quest tracker placement on Forever (on 2027-01-01 the owner reported it fixed in game, without saying which client; the screenshots were from Retail). LayoutTransform.lua saves it as a TOPRIGHT `customPos` in EllesmereUI's quest tracker settings; any other saved point is the player's own, except the place EllesmereUI takes from Blizzard's tracker and the old fixed Forever one.
+1. v2.8.0 was approved before these were tested one by one. Watch user reports, and test in both clients what has no specific in-game report: a full install, a selective update with the section buttons and color rows, alt setup, the talent switch on Forever, the refit prompt, the Kick Tracker and threat meter corners in a real fight, and the quest tracker placement on Forever (on 2027-01-01 the owner reported it fixed in game, without saying which client; the screenshots were from Retail). LayoutTransform.lua saves it as a TOPRIGHT `customPos` in EllesmereUI's quest tracker settings; any other saved point is the player's own, except the place EllesmereUI takes from Blizzard's tracker and the old fixed Forever one.
 2. Rebuild the strings from the owner's saved settings when the owner asks. Open question: whether Cooldown Manager spell lists belong in them.
 
 ## What shipped and why

@@ -89,9 +89,9 @@ local function CreateHealSection(parent)
 end
 
 Kit.Page("tweaks", function(page)
-    Kit.PageTitle(page, "Tweaks")
-    local search = Kit.Input(page, 250, "Search, like bars or chat")
-    search:SetPoint("TOPLEFT", 210, -32)
+    Kit.PageTitle(page, "Tweaks", "Change how OakUI behaves")
+    local search = Kit.Input(page, 230, "Search, like bars or chat")
+    search:SetPoint("TOPRIGHT", -44, -88)
 
     local legend = {
         { "oak", "Only OakUI can do this" },
@@ -101,7 +101,7 @@ Kit.Page("tweaks", function(page)
     local previous
     for index, entry in ipairs(legend) do
         local tag = Kit.Tag(page, entry[1])
-        if previous then tag:SetPoint("LEFT", previous, "RIGHT", 16, 0) else tag:SetPoint("TOPLEFT", 44, -84) end
+        if previous then tag:SetPoint("LEFT", previous, "RIGHT", 16, 0) else tag:SetPoint("TOPLEFT", 44, -138) end
         local text = Kit.Text(page, 13, "muted", entry[2])
         text:SetPoint("LEFT", tag, "RIGHT", 7, 0)
         previous = text
@@ -111,15 +111,15 @@ Kit.Page("tweaks", function(page)
     if not addonTable.IsForever then tabNames[4] = "Dungeons" end
     if addonTable.CanSyncOakRoles() then tabNames[#tabNames + 1] = "Profiles" end
     local tab, tabs = tabNames[1], {}
-    local scroll = Kit.Scroll(page, WIDTH, 430)
-    scroll:SetPoint("TOPLEFT", 44, -168)
+    local scroll = Kit.Scroll(page, WIDTH, 484)
+    scroll:SetPoint("TOPLEFT", 44, -172)
     local nothing = Kit.Text(page, 15, "soft", "Nothing matches. Try a shorter word, like chat or border.")
-    nothing:SetPoint("TOPLEFT", 48, -184)
+    nothing:SetPoint("TOPLEFT", 48, -188)
 
     local reloadBar = CreateFrame("Frame", nil, page)
     reloadBar:SetSize(WIDTH, 54)
     reloadBar:SetPoint("BOTTOMLEFT", 44, 14)
-    Kit.Shape(reloadBar, "BACKGROUND", "Fill", "warn")
+    Kit.Shape(reloadBar, "BACKGROUND", "Flat", "warn")
     Kit.Text(reloadBar, 14, "warnText", "Some changes need a reload. Make them all first, then reload once."):SetPoint("LEFT", 16, 0)
     Kit.Button(reloadBar, "Reload UI", true, function() addonTable.ShowReloadPrompt("Reload to finish applying your tweaks.") end, 38)
         :SetPoint("RIGHT", -8, 0)
@@ -128,7 +128,7 @@ Kit.Page("tweaks", function(page)
     local rows, visible = {}, {}
     local function NeedsReload()
         reloadBar:Show()
-        scroll:SetHeight(416)
+        scroll:SetHeight(430)
         scroll:SetContentHeight(scroll.child:GetHeight(), true)
     end
 
@@ -177,7 +177,7 @@ Kit.Page("tweaks", function(page)
         nothing:SetShown(#visible == 0)
         for name, button in pairs(tabs) do
             local picked = query == "" and name == tab
-            button.label:SetTextColor(Kit.RGB(picked and "goldText" or "soft"))
+            Kit.Tint(button.label, picked and "goldText" or "soft")
             button.line:SetShown(picked)
         end
     end
@@ -187,12 +187,12 @@ Kit.Page("tweaks", function(page)
         local button = CreateFrame("Button", nil, page)
         button.label = Kit.Text(button, 15, "soft", name)
         button.label:SetPoint("CENTER")
-        button:SetSize(math.ceil(button.label:GetStringWidth()) + 28, 40)
-        button:SetPoint("TOPLEFT", x, -118)
-        x = x + button:GetWidth() + 6
-        button.line = button:CreateTexture(nil, "ARTWORK")
-        button.line:SetColorTexture(Kit.RGB("gold"))
-        button.line:SetHeight(3)
+        button:SetSize(math.ceil(button.label:GetStringWidth()) + 24, 40)
+        button:SetPoint("TOPLEFT", x, -84)
+        x = x + button:GetWidth() + 2
+        button.line = Kit.Shape(button, "ARTWORK", "Flat", "gold")
+        button.line:ClearAllPoints()
+        button.line:SetHeight(2)
         button.line:SetPoint("BOTTOMLEFT")
         button.line:SetPoint("BOTTOMRIGHT")
         button:SetScript("OnClick", function()

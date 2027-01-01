@@ -126,6 +126,7 @@ DB_Frame:SetScript("OnEvent", function(self, event, addon)
         elseif addonTable.RegisterOakFonts then
             addonTable.RegisterOakFonts()
         end
+        Kit.LoadTheme()
         ClaimEllesmereFirstInstallForOakUI()
         self:UnregisterEvent("ADDON_LOADED")
     end
@@ -231,15 +232,18 @@ end
 -- ==========================================
 -- WINDOW
 -- ==========================================
-local WINDOW_WIDTH, WINDOW_HEIGHT, NAV_WIDTH = 1000, 660, 196
+local WINDOW_WIDTH, WINDOW_HEIGHT, RAIL_WIDTH = 888, 680, 84
+local HEADER_HEIGHT, RAIL_BUTTON_HEIGHT = 72, 60
 
 local NAV = {
     { key = "home", label = "Home" },
     { key = "install", label = "Install" },
     { key = "update", label = "Update" },
-    { key = "alt", label = "Set up an alt" },
+    { key = "alt", label = "Alts" },
     { key = "tweaks", label = "Tweaks" },
-    { key = "help", label = "Help" },
+    { key = "theme", label = "Theme", isBottom = true },
+    { key = "help", label = "Help", isBottom = true },
+    { key = "reload", label = "Reload", isBottom = true, onClick = function() addonTable.ShowReloadPrompt() end },
 }
 
 local UI
@@ -253,22 +257,96 @@ local function FitWindow()
     UI:SetScale(math.min(scale, width / (WINDOW_WIDTH + 20), height / (WINDOW_HEIGHT + 20)))
 end
 
-local function CreateNavButton(parent, text, y, onClick)
-    local button = CreateFrame("Button", nil, parent)
-    button:SetSize(NAV_WIDTH - 24, 42)
-    button:SetPoint("TOPLEFT", 12, y)
-    button.fill = Kit.Shape(button, "BACKGROUND", "Fill", "panel")
-    button.label = Kit.Text(button, 15, "text", text)
-    button.label:SetPoint("LEFT", 14, 0)
-    function button:SetPicked(picked)
+local function CreateNavButton(rail, entry)
+    local button = CreateFrame("Button", nil, rail)
+    button:SetSize(RAIL_WIDTH - 2, RAIL_BUTTON_HEIGHT)
+    button.fill = Kit.Shape(button, "BACKGROUND", "Flat", "text", 0.06)
+    button.bar = Kit.Shape(button, "ARTWORK", "Flat", "gold")
+    button.bar:ClearAllPoints()
+    button.bar:SetPoint("TOPLEFT")
+    button.bar:SetPoint("BOTTOMLEFT")
+    button.bar:SetWidth(2)
+    button.icon = Kit.Icon(button, entry.key, 26)
+    button.icon:SetPoint("TOP", 0, -9)
+    button.label = Kit.Text(button, 13, "muted", entry.label)
+    button.label:SetPoint("TOP", button.icon, "BOTTOM", 0, -3)
+
+    function button:SetPicked(picked, hovered)
         self.picked = picked
-        Kit.Tint(self.fill, picked and "selected" or "panel")
-        self.label:SetTextColor(Kit.RGB(picked and "goldText" or "text"))
+        self.fill:SetShown(picked or hovered or false)
+        self.bar:SetShown(picked or false)
+        Kit.Tint(self.icon, picked and "gold" or hovered and "text" or "muted")
+        Kit.Tint(self.label, (picked or hovered) and "text" or "muted")
     end
-    button:SetScript("OnEnter", function(self) if not self.picked then Kit.Tint(self.fill, "hover") end end)
+    button:SetScript("OnEnter", function(self) self:SetPicked(self.picked, true) end)
     button:SetScript("OnLeave", function(self) self:SetPicked(self.picked) end)
-    button:SetScript("OnClick", onClick)
+    button:SetScript("OnClick", entry.onClick or function() addonTable.ShowPage(entry.key) end)
+    button:SetPicked(false)
     return button
+end
+
+local function CreateRail()
+    local rail = CreateFrame("Frame", nil, UI)
+    rail:SetPoint("TOPLEFT", 1, -1)
+    rail:SetPoint("BOTTOMLEFT", 1, 1)
+    rail:SetWidth(RAIL_WIDTH)
+    Kit.Shape(rail, "BACKGROUND", "Flat", "000000", 0.28)
+    local divider = Kit.Shape(rail, "ARTWORK", "Flat", "line")
+    divider:ClearAllPoints()
+    divider:SetWidth(1)
+    divider:SetPoint("TOPRIGHT")
+    divider:SetPoint("BOTTOMRIGHT")
+
+    local logo = rail:CreateTexture(nil, "ARTWORK")
+    logo:SetTexture(GetLogo("Logo.tga", "Logo256.tga"))
+    logo:SetSize(60, 60)
+    logo:SetPoint("TOP", 0, -7)
+    local top, bottom = HEADER_HEIGHT + 4, 4
+    for _, entry in ipairs(NAV) do
+        local button = CreateNavButton(rail, entry)
+        if not entry.isBottom then
+            button:SetPoint("TOP", 0, -top)
+            top = top + RAIL_BUTTON_HEIGHT
+        end
+        navButtons[entry.key] = button
+    end
+    for index = #NAV, 1, -1 do
+        if NAV[index].isBottom then
+            navButtons[NAV[index].key]:SetPoint("BOTTOM", 0, bottom)
+            bottom = bottom + RAIL_BUTTON_HEIGHT
+        end
+    end
+end
+
+local function CreateHeader()
+    local header = CreateFrame("Frame", nil, UI)
+    header:SetPoint("TOPLEFT", RAIL_WIDTH, 0)
+    header:SetPoint("TOPRIGHT")
+    header:SetHeight(HEADER_HEIGHT)
+    Kit.Header(header, HEADER_HEIGHT, 101, 804)
+    -- Above the picture and the page.
+    local text = CreateFrame("Frame", nil, header)
+    text:SetAllPoints()
+    text:SetFrameLevel(UI:GetFrameLevel() + 60)
+    local title = Kit.Heading(text, 26, "")
+    local detail = Kit.Text(text, 14, "soft", "")
+    title:SetPoint("TOPLEFT", 44, -14)
+    detail:SetPoint("TOPLEFT", 44, -45)
+
+    local close = CreateFrame("Button", nil, text)
+    close:SetSize(32, 32)
+    close:SetPoint("TOPRIGHT", -10, -10)
+    local cross = Kit.Icon(close, "close", 20, "soft")
+    cross:SetPoint("CENTER")
+    close:SetScript("OnEnter", function() Kit.Tint(cross, "gold") end)
+    close:SetScript("OnLeave", function() Kit.Tint(cross, "soft") end)
+    close:SetScript("OnClick", function() UI:Hide() end)
+
+    function Kit.ShowTitle(page)
+        if page ~= currentPage then return end
+        title:SetText(page.title or "")
+        detail:SetText(page.detail or "")
+    end
 end
 
 local function CreateWindow()
@@ -288,38 +366,15 @@ local function CreateWindow()
     UI:SetScript("OnDragStop", UI.StopMovingOrSizing)
     UI:SetScript("OnHide", UI.StopMovingOrSizing)
     table.insert(UISpecialFrames, "OakUIProfileManager")
-    Kit.Shape(UI, "BACKGROUND", "Fill", "window")
-
-    local nav = CreateFrame("Frame", nil, UI)
-    nav:SetPoint("TOPLEFT", 1, -1)
-    nav:SetPoint("BOTTOMLEFT", 1, 1)
-    nav:SetWidth(NAV_WIDTH)
-    Kit.Shape(nav, "BACKGROUND", "Fill", "panel")
-    local divider = nav:CreateTexture(nil, "ARTWORK")
-    divider:SetColorTexture(Kit.RGB("line"))
-    divider:SetWidth(1)
-    divider:SetPoint("TOPRIGHT")
-    divider:SetPoint("BOTTOMRIGHT")
-
-    local logo = nav:CreateTexture(nil, "ARTWORK")
-    logo:SetTexture(GetLogo("Logo.tga", "Logo256.tga"))
-    logo:SetSize(104, 104)
-    logo:SetPoint("TOP", 0, -20)
-    for index, entry in ipairs(NAV) do
-        navButtons[entry.key] = CreateNavButton(nav, entry.label, -138 - (index - 1) * 46,
-            function() addonTable.ShowPage(entry.key) end)
-    end
-    CreateNavButton(nav, "Reload UI", -572, function() addonTable.ShowReloadPrompt() end)
-    local version = Kit.Text(nav, 13, "muted", "Version " .. (P.VERSION or "unknown"))
-    version:SetPoint("BOTTOMLEFT", 26, 18)
+    Kit.Shape(UI, "BACKGROUND", "Flat", "window", "window")
+    CreateRail()
+    CreateHeader()
 
     -- Above the page, so the page never covers the window edge.
     local edge = CreateFrame("Frame", nil, UI)
     edge:SetAllPoints()
     edge:SetFrameLevel(UI:GetFrameLevel() + 60)
     Kit.Shape(edge, "BORDER", "Line", "edge")
-    local close = Kit.Button(edge, "Close", false, function() UI:Hide() end, 30)
-    close:SetPoint("TOPRIGHT", -14, -14)
 end
 
 -- Opens a page inside the window. Anything after the key goes to its Refresh.
@@ -329,8 +384,9 @@ function addonTable.ShowPage(key, ...)
     local page = builtPages[key]
     if not page then
         page = CreateFrame("Frame", nil, UI)
-        page:SetPoint("TOPLEFT", NAV_WIDTH, 0)
+        page:SetPoint("TOPLEFT", RAIL_WIDTH, 0)
         page:SetPoint("BOTTOMRIGHT")
+        page:SetFrameLevel(UI:GetFrameLevel() + 4)
         page:Hide()
         info.build(page)
         builtPages[key] = page
@@ -340,6 +396,7 @@ function addonTable.ShowPage(key, ...)
     page:Show()
     for navKey, button in pairs(navButtons) do button:SetPicked(navKey == info.navKey) end
     if page.Refresh then page:Refresh(...) end
+    Kit.ShowTitle(page)
 end
 
 -- Keeps the open page in step with settings changed elsewhere.

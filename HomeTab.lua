@@ -27,24 +27,24 @@ local function DescribeBossMods()
 end
 
 Kit.Page("home", function(page)
-    local title = Kit.Heading(page, 42, "")
-    title:SetPoint("TOPLEFT", 44, -52)
-    local intro = Kit.Text(page, 17, "soft", "", 600)
-    intro:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -12)
+    local intro = Kit.Text(page, 17, "soft", "", 640)
+    intro:SetPoint("TOPLEFT", 44, -112)
 
-    local main = Kit.Button(page, "", true, function() addonTable.ShowPage(page.installed and "tweaks" or "install") end, 52)
-    main:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -28)
-    local second = Kit.Button(page, "", false, function() addonTable.ShowPage(page.installed and "install" or "alt") end, 52)
+    local main = Kit.Button(page, "", true, function() addonTable.ShowPage(page.installed and "tweaks" or "install") end, 44)
+    main:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -24)
+    local second = Kit.Button(page, "", false, function() addonTable.ShowPage(page.installed and "install" or "alt") end, 44)
     second:SetPoint("LEFT", main, "RIGHT", 12, 0)
 
     local names = { "EllesmereUI", "Screen", "Chat", "Active profile" }
     if not addonTable.IsForever then names[5] = "Boss mods" end
+    Kit.Text(page, 15, "goldText", "This character"):SetPoint("TOPLEFT", main, "BOTTOMLEFT", 0, -44)
     local rows = {}
     for index, name in ipairs(names) do
         rows[index] = Kit.Info(page, WIDTH, name)
-        rows[index]:SetPoint("BOTTOMLEFT", 44, 34 + (#names - index) * 42)
+        rows[index]:SetPoint("TOPLEFT", main, "BOTTOMLEFT", 0, -66 - (index - 1) * 42)
     end
 
+    local version = "Version " .. (addonTable.Profiles.VERSION or "unknown")
     function page:Refresh()
         local state = addonTable.GetOakCharacterState()
         self.installed = state ~= nil and state.completed == true
@@ -54,12 +54,12 @@ Kit.Page("home", function(page)
         local active = ready and type(_G.EllesmereUIDB) == "table" and _G.EllesmereUIDB.activeProfile
 
         if self.installed then
-            title:SetText("OakUI is installed")
+            Kit.PageTitle(self, "OakUI is installed", version)
             intro:SetText("Change how it behaves under Tweaks. When a new OakUI version changes something, you can pick the parts you want under Update.")
             main:SetLabel("Adjust tweaks")
             second:SetLabel("Update or reinstall")
         else
-            title:SetText("Let's set up this character")
+            Kit.PageTitle(self, "Let's set up this character", version)
             intro:SetText("OakUI found a " .. (spec and spec .. " " or "") .. (className or "new character")
                 .. ". The installer suggests a setup that fits, and you can change any of it.")
             main:SetLabel("Install OakUI")
@@ -78,12 +78,12 @@ end)
 -- SET UP AN ALT
 -- ==========================================
 Kit.Page("alt", function(page)
-    Kit.PageTitle(page, "Set up an alt")
-    local intro = Kit.Text(page, 15, "soft", "Use the same setup as another character. Your profiles are only selected, never imported again or overwritten.", 640)
-    intro:SetPoint("TOPLEFT", 44, -82)
+    Kit.PageTitle(page, "Set up an alt", "Use the same setup as another character")
+    local intro = Kit.Text(page, 15, "soft", "Your profiles are only selected, never imported again or overwritten.", 640)
+    intro:SetPoint("TOPLEFT", 44, -92)
 
-    local scroll = Kit.Scroll(page, WIDTH, 424)
-    scroll:SetPoint("TOPLEFT", 44, -130)
+    local scroll = Kit.Scroll(page, WIDTH, 456)
+    scroll:SetPoint("TOPLEFT", 44, -126)
     local list = scroll.child
     local listWidth = WIDTH - 20
     local empty = Kit.Text(list, 15, "soft", "No finished OakUI setup was found on this account. Use Install on one character first, then come back here.", listWidth)

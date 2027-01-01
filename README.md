@@ -53,7 +53,7 @@ Type `/oak` in-game. Install walks you through the setup, Update lists what OakU
 - [OakUI_Installer.toc](OakUI_Installer.toc) loads the addon and declares metadata
 - [Profiles.lua](Profiles.lua) stores version info, profile strings, and the in-addon changelog
 - [Core.lua](Core.lua) builds the main window and runs the steps that follow a reload
-- [Widgets.lua](Widgets.lua) holds the shared colours and controls
+- [Widgets.lua](Widgets.lua) holds the themes and the shared controls
 - [InstallerTab.lua](InstallerTab.lua) powers the primary one-click installation flow
 - [RawImports.lua](RawImports.lua) exposes fallback import strings
 - [ChatLayout.lua](ChatLayout.lua) and [ChatFilters.lua](ChatFilters.lua) manage chat setup helpers

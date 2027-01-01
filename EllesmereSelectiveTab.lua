@@ -475,39 +475,18 @@ function addonTable.CreateOakUpdateList(parent, height, onChange)
     local list = { scroll = scroll, rows = {}, picked = {} }
     local picked, closed, opened, lines = list.picked, {}, {}, {}
 
-    local function CreateBox(parent)
-        local box = CreateFrame("Button", nil, parent)
-        box:SetSize(18, 18)
-        Kit.Rule(box, "TOP", "outline")
-        Kit.Rule(box, "BOTTOM", "outline")
-        for _, side in ipairs({ "LEFT", "RIGHT" }) do
-            local edge = box:CreateTexture(nil, "ARTWORK")
-            edge:SetColorTexture(Kit.RGB("outline"))
-            edge:SetWidth(1)
-            edge:SetPoint("TOP" .. side)
-            edge:SetPoint("BOTTOM" .. side)
-        end
-        box.tick = box:CreateTexture(nil, "OVERLAY")
-        box.tick:SetColorTexture(Kit.RGB("gold"))
-        box.tick:SetPoint("TOPLEFT", 3, -3)
-        box.tick:SetPoint("BOTTOMRIGHT", -3, 3)
-        return box
-    end
-
     -- Shows that a line opens. The whole line takes the click.
     local function CreateToggle(line)
         local toggle = CreateFrame("Frame", nil, line)
-        toggle.fill = Kit.Shape(toggle, "BACKGROUND", "Fill", "window")
+        toggle.fill = Kit.Shape(toggle, "BACKGROUND", "Flat", "panel")
         Kit.Shape(toggle, "BORDER", "Line", "outline")
         toggle.label = Kit.Text(toggle, 13, "text", "")
         toggle.label:SetPoint("LEFT", 12, 0)
-        toggle.arrow = toggle:CreateTexture(nil, "OVERLAY")
-        toggle.arrow:SetTexture("Interface\\ChatFrame\\ChatFrameExpandArrow")
-        toggle.arrow:SetSize(14, 14)
+        toggle.arrow = Kit.Icon(toggle, "chevron", 14, "gold")
         toggle.arrow:SetPoint("RIGHT", -8, 0)
         function toggle:Set(text, isOpen)
             self.label:SetText(text)
-            self.arrow:SetRotation(isOpen and -math.pi / 2 or 0)
+            Kit.SetIcon(self.arrow, "chevron", isOpen)
             self:SetSize(math.ceil(self.label:GetStringWidth()) + 40, 24)
             self:Show()
         end
@@ -521,7 +500,7 @@ function addonTable.CreateOakUpdateList(parent, height, onChange)
         local line = CreateFrame("Button", nil, scroll.child)
         line:SetWidth(ROW_WIDTH)
         Kit.Rule(line, "BOTTOM")
-        line.box = CreateBox(line)
+        line.box = Kit.Box(line)
         line.title = Kit.Text(line, 15, "text", "", 330)
         line.title:SetWordWrap(false)
         line.where = Kit.Text(line, 13, "muted", "", 330)
@@ -540,13 +519,13 @@ function addonTable.CreateOakUpdateList(parent, height, onChange)
         -- Only the box of a folded row is a button of its own. A setting's box belongs to its line.
         line.box:SetScript("OnClick", ToggleAll)
         line:SetScript("OnEnter", function(self)
-            self.title:SetTextColor(Kit.RGB("goldText"))
+            Kit.Tint(self.title, "goldText")
             Kit.Tint(self.toggle.fill, "hover")
             if self.section then ShowSectionTooltip(self) else ShowTooltip(self, self.row, self.fold and self.rows) end
         end)
         line:SetScript("OnLeave", function(self)
-            self.title:SetTextColor(Kit.RGB(self.section and "goldText" or "text"))
-            Kit.Tint(self.toggle.fill, "window")
+            Kit.Tint(self.title, self.section and "goldText" or "text")
+            Kit.Tint(self.toggle.fill, "panel")
             GameTooltip:Hide()
         end)
         line:SetScript("OnClick", function(self)
@@ -609,7 +588,7 @@ function addonTable.CreateOakUpdateList(parent, height, onChange)
                 head.title:SetPoint("LEFT", 4, 0)
             end
             head.title:SetText(head.name .. " (" .. (ticked > 0 and ticked .. " of " or "") .. #rows .. (ticked > 0 and " selected)" or ")"))
-            head.title:SetTextColor(Kit.RGB("goldText"))
+            Kit.Tint(head.title, "goldText")
             head.where:SetWidth(490)
             head.where:SetPoint("TOPLEFT", 4, -33)
             head.where:SetText(about and about.note or "")
@@ -633,7 +612,7 @@ function addonTable.CreateOakUpdateList(parent, height, onChange)
                 line.title:SetWidth(330)
                 line.title:SetPoint("TOPLEFT", 34 + indent, -9)
                 line.title:SetText(row.title)
-                line.title:SetTextColor(Kit.RGB("text"))
+                Kit.Tint(line.title, "text")
                 line.where:SetWidth(330)
                 line.where:SetPoint("TOPLEFT", 34 + indent, -30)
                 line.where:SetText(row.where)
@@ -643,7 +622,7 @@ function addonTable.CreateOakUpdateList(parent, height, onChange)
                 line.status:SetPoint("TOPRIGHT", -4, row.change == "" and -19 or -30)
                 local status, color = GetStatus(row)
                 line.status:SetText(status)
-                line.status:SetTextColor(Kit.RGB(color))
+                Kit.Tint(line.status, color)
                 return line
             end
 
@@ -760,9 +739,9 @@ end
 -- UPDATE PAGE
 -- ==========================================
 Kit.Page("update", function(page)
-    Kit.PageTitle(page, "Update")
+    Kit.PageTitle(page, "Update", "Pick what to take from OakUI")
     local intro = Kit.Text(page, 15, "soft", "", 640)
-    intro:SetPoint("TOPLEFT", 44, -82)
+    intro:SetPoint("TOPLEFT", 44, -92)
 
     local role, update
     local roleButtons = {}
@@ -771,7 +750,7 @@ Kit.Page("update", function(page)
             role = entry.key
             page:Refresh()
         end)
-        button:SetPoint("TOPLEFT", 44 + (index - 1) * 212, -132)
+        button:SetPoint("TOPLEFT", 44 + (index - 1) * 212, -136)
         roleButtons[entry.key] = button
     end
 
@@ -787,7 +766,7 @@ Kit.Page("update", function(page)
         notice:SetMessage(lost > 0 and "This replaces your own version of " .. Plural(lost, "ticked row") .. "." or nil)
     end
 
-    list = addonTable.CreateOakUpdateList(page, 366, RefreshFooter)
+    list = addonTable.CreateOakUpdateList(page, 394, RefreshFooter)
 
     local function Run(rows)
         local ok, problem = Apply(update, rows)
@@ -843,8 +822,8 @@ Kit.Page("update", function(page)
             button:SetShown(hasRoles)
             button:Refresh()
         end
-        list.scroll:SetPoint("TOPLEFT", 44, hasRoles and -190 or -136)
-        list.scroll:SetHeight(hasRoles and 366 or 420)
+        list.scroll:SetPoint("TOPLEFT", 44, hasRoles and -194 or -140)
+        list.scroll:SetHeight(hasRoles and 394 or 448)
         list:SetRows(update)
         RefreshFooter()
     end

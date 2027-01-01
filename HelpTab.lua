@@ -31,7 +31,7 @@ end
 -- HELP
 -- ==========================================
 Kit.Page("help", function(page)
-    Kit.PageTitle(page, "Help")
+    Kit.PageTitle(page, "Help", "The tour, chat commands and links")
     local tour = Kit.Panel(page, WIDTH, 84)
     tour:SetPoint("TOPLEFT", 44, -94)
     Kit.Heading(tour, 22, "New to OakUI?"):SetPoint("TOPLEFT", 20, -18)
@@ -40,7 +40,7 @@ Kit.Page("help", function(page)
 
     for index, command in ipairs(COMMANDS) do
         local row = Kit.Info(page, WIDTH, command[1], 150)
-        row.title:SetTextColor(Kit.RGB("gold"))
+        Kit.Tint(row.title, "gold")
         row.value:SetText(command[2])
         row:SetPoint("TOPLEFT", 44, -196 - (index - 1) * 42)
     end
@@ -64,10 +64,9 @@ end)
 local TOP_SUPPORTERS = { Mandos = true }
 
 Kit.Page("supporters", function(page)
-    Kit.PageTitle(page, "Supporters")
-    Kit.Text(page, 15, "soft", "Thank you to everyone who supports OakUI on Patreon."):SetPoint("TOPLEFT", 44, -82)
-    local scroll = Kit.Scroll(page, WIDTH, 440)
-    scroll:SetPoint("TOPLEFT", 44, -122)
+    Kit.PageTitle(page, "Supporters", "Thank you to everyone who supports OakUI on Patreon")
+    local scroll = Kit.Scroll(page, WIDTH, 500)
+    scroll:SetPoint("TOPLEFT", 44, -100)
 
     local y = 0
     for _, name in ipairs(P.PATREONS or {}) do
@@ -87,7 +86,7 @@ Kit.Page("supporters", function(page)
         end
     end
     scroll:SetContentHeight(y + 24)
-    AddButtonRow(page, -592, {
+    AddButtonRow(page, -618, {
         { "Back to Help", function() addonTable.ShowPage("help") end },
         { "Support on Patreon", function() addonTable.ShowCopyBox(LINKS[4][2], "Press Ctrl+C to copy the Patreon link:") end },
     })

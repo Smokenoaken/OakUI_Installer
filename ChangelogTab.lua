@@ -4,9 +4,9 @@ local Kit = addonTable.Kit
 local WIDTH = Kit.CONTENT_WIDTH
 
 Kit.Page("changelog", function(page)
-    Kit.PageTitle(page, "What's new")
-    local scroll = Kit.Scroll(page, WIDTH, 480)
-    scroll:SetPoint("TOPLEFT", 44, -94)
+    Kit.PageTitle(page, "What's new", "Changes in each version")
+    local scroll = Kit.Scroll(page, WIDTH, 506)
+    scroll:SetPoint("TOPLEFT", 44, -100)
     local list = scroll.child
 
     local y = 0

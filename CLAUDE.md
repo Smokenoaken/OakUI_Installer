@@ -35,7 +35,7 @@ Load order, with .lua omitted
 3. FontEngine → LayoutTransform → EllesmereSelectiveImport → InstallLogic (fonts, geometry, imports and installation)
 4. ProfileSync → AltSetup → ChatLayout → ChatFilters
 5. Widgets → HomeTab → InstallerTab → Visibility → EllesmereTweaks → OakEllesmereMythicForces
-6. TweaksTab → EllesmereSelectiveTab (Update page) → HelpTab → RawImports → ChangelogTab → Tour → Core (UI assembly, events and commands)
+6. TweaksTab → EllesmereSelectiveTab (Update page) → ThemeTab → HelpTab → RawImports → ChangelogTab → Tour → Core (UI assembly, events and commands)
 
 Fonts/ and Media/ hold assets. No embedded library loader in the TOC. OptionalDeps lists EUI and modules, SharedMedia, DBM-Core, BigWigs and wMarker. Guard optional globals and LibStub lookups for LibSharedMedia-3.0, LibDeflate, LibSerialize and LibDBIcon-1.0. Check required import capabilities before writing.
 

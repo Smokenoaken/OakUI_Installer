@@ -31,6 +31,7 @@ EllesmereTweaks.lua
 OakEllesmereMythicForces.lua
 TweaksTab.lua
 EllesmereSelectiveTab.lua
+ThemeTab.lua
 HelpTab.lua
 RawImports.lua
 ChangelogTab.lua

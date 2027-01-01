@@ -418,8 +418,8 @@ local function BuildRoleStep(step, state)
     local cards = {}
     local nameRow, healRow, sync, switch, healChoice
     -- Forever has one more question to fit under the cards.
-    local cardHeight = addonTable.IsForever and 58 or 68
-    local cardStep = addonTable.IsForever and 63 or 78
+    local cardHeight = addonTable.IsForever and 64 or 68
+    local cardStep = addonTable.IsForever and 70 or 78
     local nameY = -54 - 3 * cardStep
     local function Pick(dps, heals)
         return function()
@@ -560,26 +560,24 @@ local LOOKS = {
 
 -- A small drawing of the screen out of combat.
 local function DrawScreenPreview(parent, state)
-    local screen = Kit.Panel(parent, 346, 250, "243024", "edge")
+    local screen = Kit.Panel(parent, 346, 250, "scene", "edge")
     local pieces = {}
     local function Piece(point, x, y, width, height, color, key)
         local piece = CreateFrame("Frame", nil, screen)
         piece:SetSize(width, height)
         piece:SetPoint(point, x, y)
         piece.round = Kit.Shape(piece, "ARTWORK", "Fill", color)
-        piece.square = piece:CreateTexture(nil, "ARTWORK")
-        piece.square:SetColorTexture(Kit.RGB(color))
-        piece.square:SetAllPoints()
+        piece.square = Kit.Shape(piece, "ARTWORK", "Flat", color)
         piece.key = key
         pieces[#pieces + 1] = piece
     end
-    Piece("TOPRIGHT", -10, -10, 58, 58, "4d6343")
-    Piece("TOPRIGHT", -10, -78, 58, 62, "3a4a35")
-    Piece("BOTTOMRIGHT", -10, 10, 58, 74, "3a4a35")
-    Piece("BOTTOMLEFT", 10, 10, 100, 66, "55694b", "chat")
-    Piece("BOTTOMLEFT", 82, 112, 74, 22, "e8bd55", "unit")
-    Piece("BOTTOM", 0, 82, 112, 22, "a7c47a", "cdm")
-    Piece("BOTTOM", 0, 10, 112, 30, "c9cfbd", "bars")
+    Piece("TOPRIGHT", -10, -10, 58, 58, "outline")
+    Piece("TOPRIGHT", -10, -78, 58, 62, "line")
+    Piece("BOTTOMRIGHT", -10, 10, 58, 74, "line")
+    Piece("BOTTOMLEFT", 10, 10, 100, 66, "outline", "chat")
+    Piece("BOTTOMLEFT", 82, 112, 74, 22, "gold", "unit")
+    Piece("BOTTOM", 0, 82, 112, 22, "goldText", "cdm")
+    Piece("BOTTOM", 0, 10, 112, 30, "soft", "bars")
     function screen:Refresh()
         for _, piece in ipairs(pieces) do
             piece:SetAlpha(piece.key and state.hide[piece.key] and 0.18 or 1)
@@ -674,7 +672,7 @@ local function BuildUpdateStep(step, state)
                 text = state.names[newRole] .. " is new and gets installed. " .. text
             end
         end
-        step.heading:SetText(isCurrent and not GetNewRole(state) and "You're up to date" or TITLES.Update)
+        step.title = isCurrent and not GetNewRole(state) and "You're up to date" or TITLES.Update
         intro:SetText(text)
         list:SetRows(update)
         Changed()
@@ -760,47 +758,46 @@ Kit.Page("install", function(page)
     local flow = INSTALL_STEPS
 
     for index = 1, #INSTALL_STEPS do
-        local bar = page:CreateTexture(nil, "ARTWORK")
+        local bar = Kit.Shape(page, "ARTWORK", "Flat", "line")
+        bar:ClearAllPoints()
         local label = Kit.Text(page, 13, "muted", "")
         label:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
         bars[index] = { bar = bar, label = label }
     end
     local function ShowBars()
-        local width = (WIDTH - 90 - 8 * (#flow - 1)) / #flow
+        local width = (WIDTH - 8 * (#flow - 1)) / #flow
         for index, entry in ipairs(bars) do
             local name = flow[index]
             entry.bar:SetShown(name ~= nil)
             entry.label:SetShown(name ~= nil)
             if name then
-                entry.bar:SetSize(width, 4)
-                entry.bar:SetPoint("TOPLEFT", 44 + (index - 1) * (width + 8), -28)
-                entry.bar:SetColorTexture(Kit.RGB(index <= current and "gold" or "line"))
+                entry.bar:SetSize(width, 3)
+                entry.bar:SetPoint("TOPLEFT", 44 + (index - 1) * (width + 8), -88)
+                Kit.Tint(entry.bar, index <= current and "gold" or "outline")
                 entry.label:SetText(name)
-                entry.label:SetTextColor(Kit.RGB(index == current and "goldText" or "muted"))
+                Kit.Tint(entry.label, index == current and "goldText" or "muted")
             end
         end
     end
 
     local back, next, startOver
     local done = CreateFrame("Frame", nil, page)
-    done:SetPoint("TOPLEFT", 44, -130)
+    done:SetPoint("TOPLEFT", 44, -140)
     done:SetSize(WIDTH, 300)
     done:Hide()
-    Kit.Heading(done, 38, "One reload and you're done"):SetPoint("TOPLEFT")
     local doneText = Kit.Text(done, 17, "soft", "", 560)
-    doneText:SetPoint("TOPLEFT", 0, -54)
+    doneText:SetPoint("TOPLEFT")
     local doneMessage
-    local reload = Kit.Button(done, "Reload UI", true, function() addonTable.ShowReloadPrompt(doneMessage) end, 52)
-    reload:SetPoint("TOPLEFT", doneText, "BOTTOMLEFT", 0, -28)
+    local reload = Kit.Button(done, "Reload UI", true, function() addonTable.ShowReloadPrompt(doneMessage) end, 44)
+    reload:SetPoint("TOPLEFT", doneText, "BOTTOMLEFT", 0, -24)
 
     local ShowStep
     local function GetStep(name)
         if not steps[name] then
             local step = CreateFrame("Frame", nil, page)
-            step:SetPoint("TOPLEFT", 44, -76)
+            step:SetPoint("TOPLEFT", 44, -88)
             step:SetSize(WIDTH, 500)
-            step.heading = Kit.Heading(step, 30, TITLES[name])
-            step.heading:SetPoint("TOPLEFT")
+            step.title = TITLES[name]
             step.onChange = function(count, hasNew)
                 next:SetLabel(hasNew and (count > 0 and "Install and update " .. count or "Install") or count > 0 and "Update " .. count .. " selected" or "Nothing selected")
                 next:SetUsable(count > 0 or hasNew)
@@ -829,8 +826,10 @@ Kit.Page("install", function(page)
         next:Show()
         next:SetUsable(true)
         startOver:Hide()
+        Kit.PageTitle(page, step.title, "Install OakUI")
         if flow[current] == "Update" then
             local isReady = step:Refresh(problem)
+            Kit.PageTitle(page, step.title, "Install OakUI")
             startOver:SetShown(not state.practice)
             if not isReady then next:SetUsable(false) end
             return
@@ -845,6 +844,7 @@ Kit.Page("install", function(page)
         back:Hide()
         next:Hide()
         startOver:Hide()
+        Kit.PageTitle(page, "One reload and you're done", "Install OakUI")
         doneText:SetText(text)
         done:Show()
         C_Timer.After(1.5, function() addonTable.ShowReloadPrompt(message) end)
