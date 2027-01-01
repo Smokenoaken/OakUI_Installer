@@ -76,7 +76,7 @@ Put one bullet per line in [NEXT_CHANGELOG.md](NEXT_CHANGELOG.md), then run the 
 
 ## Version
 
-Current repo version: `2.7.16`
+Current repo version: `2.8.0`
 
 ## Project Summary
 
