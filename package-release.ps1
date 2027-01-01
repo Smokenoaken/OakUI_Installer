@@ -54,6 +54,7 @@ $excludeFiles = @(
     "RELEASING.md",
     "CHANGELOG.md",
     "NEXT_CHANGELOG.md",
+    "build-profile-history.lua",
     "package-release.ps1",
     "release-addon.ps1",
     "sync-patreon-supporters.ps1"

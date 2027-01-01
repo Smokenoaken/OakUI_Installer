@@ -5,13 +5,13 @@ One addon, two independent **live** directories. Edits here affect the next game
 - Retail (Git main) — C:\Blizzard Games\World of Warcraft\_retail_\Interface\AddOns\OakUI_Installer
 - Forever (plain deployment) — C:\Blizzard Games\World of Warcraft\_forever_\Interface\AddOns\OakUI_Installer
 
-Read HANDOFF.md for the migration snapshot. Recheck live state before relying on it.
+Read HANDOFF.md for the current state and past decisions. Recheck live state before relying on it.
 
 ## Keep both installations aligned
 
 1. Start in Retail. Run git fetch origin, git status -sb -uall, git diff, git diff --cached and git stash list. Protect existing work. Never discard or silently include unrelated edits.
 2. Before editing, compare both live copies of each affected path. Check all runtime files against the TOC plus Fonts and Media. Hash binaries, compare text allowing CRLF vs LF only. Save a baseline outside both roots. Stop on unexplained changes and ask which to preserve.
-3. Implement once in Retail. No Lua, asset or TOC file must differ. Resolve client differences inside the shared files. Keep both docs identical too. Keep .git, workflows, build tools, project notes and output in Retail. Share LICENSE and CHANGELOG.md.
+3. Implement once in Retail. No Lua, asset or TOC file must differ. Resolve client differences inside the shared files. Keep both docs identical too. Keep .git, workflows, build tools (including build-profile-history.lua), project notes and output in Retail. Share LICENSE and CHANGELOG.md.
 4. For authorized deployments use this PowerShell pattern from Retail, one reviewed relative path at a time. Confirm the destination still matches its baseline before writing. For new files check for collisions and create needed parent folders first.
 
        $r = (Get-Location).Path
@@ -30,14 +30,14 @@ OakUI_Installer.toc owns load order. Retail interfaces 120000, 120001, 120005, 1
 
 Load order, with .lua omitted
 
-1. ClientCompat → Profiles (client detection, embedded profiles, version and changelog)
+1. ClientCompat → Profiles → SettingInfo (client detection, embedded profiles, version and changelog, names and explanations for the update list)
 2. OakNativeCorners → OakInterruptCorners → OakRoundThinBorder → OakRoundThinLive (appearance)
 3. FontEngine → LayoutTransform → EllesmereSelectiveImport → InstallLogic (fonts, geometry, imports and installation)
 4. ProfileSync → AltSetup → ChatLayout → ChatFilters
-5. Widgets → InstallerTab → Visibility → EllesmereTweaks → OakEllesmereMythicForces
-6. EllesmereSelectiveTab → RawImports → ChangelogTab → Core (UI assembly, events and commands)
+5. Widgets → HomeTab → InstallerTab → Visibility → EllesmereTweaks → OakEllesmereMythicForces
+6. TweaksTab → EllesmereSelectiveTab (Update page) → HelpTab → RawImports → ChangelogTab → Tour → Core (UI assembly, events and commands)
 
-Fonts/ and Media/ hold assets. No embedded library loader in the TOC. OptionalDeps lists EUI and modules, SharedMedia, DBM-Core, BigWigs, BliZzi_Interrupts and wMarker. Guard optional globals and LibStub lookups for LibSharedMedia-3.0, LibDeflate, LibSerialize and LibDBIcon-1.0. Check required import capabilities before writing.
+Fonts/ and Media/ hold assets. No embedded library loader in the TOC. OptionalDeps lists EUI and modules, SharedMedia, DBM-Core, BigWigs and wMarker. Guard optional globals and LibStub lookups for LibSharedMedia-3.0, LibDeflate, LibSerialize and LibDBIcon-1.0. Check required import capabilities before writing.
 
 ## Coding rules
 
@@ -52,6 +52,8 @@ Fonts/ and Media/ hold assets. No embedded library loader in the TOC. OptionalDe
 - Run Lua 5.1 luac -p per Lua file, focused tests and git diff --check. Inspect both clients separately. Back up settings with the game closed before testing imports. Use disposable profiles.
 - Enable Lua errors or BugSack. Log in fresh, open /oak or /oakui, try Tank/DPS and Healer, full and selective installs, accept reload, check /oaklayout, profile persistence, alts, scale, chat, borders, combat and group transitions.
 - Retail: test optional integrations present/absent, spec switching and meter alignment. Forever: check manual roles, /oakcdm prompt, bar visibility and protected-action errors. Observe Loot during ordinary play after reload. Record build, EUI version and outcome separately.
+- When a profile string in Profiles.lua changes, run lua build-profile-history.lua in Retail and scan the decoded strings for character and realm names.
+- OakInterruptCorners hooks EllesmereUI style passes for the Kick Tracker and the Forever threat meter. Recheck it after EllesmereUI updates.
 - Only commit or push with owner approval. Stage explicit paths. Review staged diff. Never release from Forever. Check RELEASING.md and scripts before release.
 - From Retail run .\package-release.ps1 -OutputDir <fresh-external-directory> for a working-tree ZIP. Inspect OakUI_Installer/ entries against TOC and assets. Exclude both docs via package-release.ps1 and .pkgmeta. Never ship credentials or private settings.
 - Choose an unused X.Y.Z. Finish approved code commits, leave only NEXT_CHANGELOG.md bullets pending, confirm main is current and supporter sync is configured privately. With explicit release approval run .\release-addon.ps1 -Version X.Y.Z.

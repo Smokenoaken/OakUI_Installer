@@ -5,6 +5,7 @@ ignore:
   - HANDOFF.md
   - CLAUDE.md
   - dist
+  - build-profile-history.lua
   - package-release.ps1
   - release-addon.ps1
   - RELEASING.md

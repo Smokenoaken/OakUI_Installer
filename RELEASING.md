@@ -15,6 +15,16 @@ OAKUI_PATREON_CAMPAIGN_ID
 
 The sync includes only members with `patron_status = active_patron` and a positive `currently_entitled_amount_cents`, then sorts them by `pledge_relationship_start` from oldest to newest. The sync helper is [sync-patreon-supporters.ps1](sync-patreon-supporters.ps1) and is kept out of the addon zip.
 
+## Profile History
+
+[Profiles.lua](Profiles.lua) also holds what the profile strings of past releases contained, so the first update from v2.7.16 or older can tell which settings a player changed. It is stored as differences from the current strings. Run this from the Retail folder each time a profile string changes, before the release commit:
+
+```powershell
+lua build-profile-history.lua
+```
+
+If it is skipped, those players see whole parts instead of single settings. The script is kept out of the addon zip.
+
 ## One-Time CurseForge Setup
 
 1. Generate a CurseForge API token:

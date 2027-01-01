@@ -1,26 +1,36 @@
 # OakUI Installer → Claude Code
-Snapshot taken 2026-12-31 before handoff edits. See CLAUDE.md for live paths and procedures.
+Updated 2027-01-01. See CLAUDE.md for live paths and procedures. The full 2026-12-31 migration audit is in git history at 21d0f4b.
 
-## Resolved after the audit (2026-12-31)
+## Current state
 
-These owner decisions supersede the snapshot sections below, which describe the state before them.
+- main holds the redesign below. It is not released. Both TOCs still say 2.7.16. NEXT_CHANGELOG.md holds the notes for the next release.
+- The owner used it in both clients during development and approved merging on 2027-01-01, but not releasing.
+- Retail and Forever hold the same runtime files. Retail alone has the files listed under Keep both installations aligned in CLAUDE.md, plus build-profile-history.lua.
+- A push to main published nothing on 2026-12-31: CurseForge showed no file for it. Tags publish to CurseForge, Wago and Discord.
 
-- Forever profiles: the owner made the newer P.ELLESMERE_PROFILE_FOREVER and P.ELLESMERE_PROFILE_FOREVER_HEALS exports (EUI 10.2.9) in Retail Profiles.lua and approved them for both clients. Copied to Forever and committed separately. Not yet in a release.
-- Loot chat: the owner reports it fixed. Client not specified. ChatLayout.lua is identical in both installs and committed separately. Not yet in a release.
-- Stash: the October 12 profile edits were mostly shipped in v2.7.7. The owner approved deleting the stash. Not carried forward: an older Beast Mastery Hunter cooldown list, bag ordering and a minimap zoom value.
-- After these changes, shared files differ between clients only in line endings.
+## What the redesign changed
 
-## Start here
+- Window: oak and gold with a side menu (Widgets.lua holds the shared parts). Pages are Home, Install, Update, Tweaks, Help and Changelog, with a tour after the first install.
+- Tweaks come from one list, GetOakTweaks in Visibility.lua. Each is tagged as an OakUI exclusive, an EllesmereUI setting, both, or a WoW setting. Keep the tags true when EllesmereUI gains a setting.
+- Chat: the player picks a separate Loot window, a Loot tab or the WoW default. With a Loot window the input box stays on the main window. Do not hook Blizzard FCF_ functions, because that breaks whisper windows and tab menus. Do not rewrite EllesmereUI chat settings at login. The one exception upgrades the old CENTER chat position that had no saved size.
+- Screen fit: only an install sets the UI scale. A later change of resolution or scale offers a refit.
+- Blizzi Party Tools support was removed at the owner's request.
+- Rounded corners: one Corner radius drives everything. Icons use EllesmereUI's own Appearance setting. OakInterruptCorners.lua rounds EllesmereUI's Kick Tracker (Retail) and threat meter (Forever), which have no corner setting. It hooks EllesmereUI style passes, so recheck it after EllesmereUI updates. The Kick Tracker broke once when EllesmereUI moved from ApplyModuleFont to ApplyModuleFontFamily. Stock EllesmereUI styles stay square.
+- Installing turns off WoW adding new spells to the action bars (AutoPushSpellToActionBar), with a choice.
 
-The guided installer applies OakUI role profiles, Blizzard Edit Mode layouts, EUI styling, fonts, chat, visibility and optional integrations. It supports selective imports and alt setup. Both clients report 2.7.16. Both also contain the Loot positioning fix and the newer Forever profiles, which are committed but not in the v2.7.16 release.
+## Updates and profile strings
 
-## Git and filesystem audit (before the changes above)
+- Update and Install compare three versions of each setting: what OakUI shipped at the last install, what it ships now, and what the player has. GetOakUpdate in EllesmereSelectiveImport.lua does this. EllesmereSelectiveTab.lua draws the list for both pages.
+- Run `lua build-profile-history.lua` from Retail whenever a profile string in Profiles.lua changes. Otherwise first updates from v2.7.16 or older show whole parts.
+- SettingInfo.lua holds EllesmereUI option names and our own explanations. A few hundred rarer settings have no explanation and say so.
+- Settings OakUI never shipped are not listed. Friends List is skipped because EllesmereUI 10.2.9 retired that module. Its data is still in the strings and can go at the next rebuild.
+- Tank/DPS and Healer differ only in party and raid frames. Players can opt out of keeping them the same.
+- Strings must not hold Mythic+ times, recently used consumables, or bag contents, order or categories. Scan decoded strings for character and realm names before committing new ones.
 
-- Retail is an ordinary directory with its own .git checkout. Neither root nor its ancestors showed a junction or symbolic link. Origin fetch succeeded. Fetch/push URL https://github.com/Smokenoaken/OakUI_Installer.git
-- main tracks origin/main, 0 ahead and 0 behind. HEAD b1b6ff9965fa7c61d7d7c6160e41899c80c4c7f0 (Release v2.7.16, tag v2.7.16). Local codex/release-2.6.22 at b445fa3 also matches its upstream. No local branch commits missing from remote refs.
-- Nothing staged. Only unstaged ChatLayout.lua (+20 / -6). No nonignored untracked files. One stash, stash@{0} on main, “Preserve local profile edits during 12.1.5 TOC release”. Leave intact. Its relevance to current profiles is unknown.
-- Forever is a plain independent directory outside Git. No repository, remote, branch, HEAD, index, Git status, stash or push history applies. No automatic link to Retail. No sync was performed.
-- This migration adds identical HANDOFF.md and CLAUDE.md at both roots and only exclusion entries in Retail .pkgmeta (packager) and package-release.ps1 (local ZIP). No runtime change. Keep ChatLayout.lua out of that commit.
+## Next work
+
+1. Before a release, test in both clients what has no specific in-game report: a full install, a selective update with the section buttons and color rows, alt setup, the talent switch on Forever, the refit prompt, and the Kick Tracker and threat meter corners in a real fight.
+2. Rebuild the strings from the owner's saved settings when the owner asks. Open question: whether Cooldown Manager spell lists belong in them.
 
 ## What shipped and why
 
@@ -30,13 +40,7 @@ The guided installer applies OakUI role profiles, Blizzard Edit Mode layouts, EU
 - v2.7.16 fixed the reappearing minimize button. A guessed global name missed Blizzard parentKey children. Resolve frame.buttonFrame.minimizeButton with fallbacks and suppress re-show without duplicate hooks.
 - Prior Codex release record (historical, not rechecked online) reports GitHub and Wago success, CurseForge webhook HTTP 200 with public availability unconfirmed and Discord HTTP 504. Verify delivery before retrying any announcement.
 
-## Next work
-
-1. Loot shifting during play is reported fixed by the owner. The cause was believed to be a one-time UIParent coordinate snapshot going stale when General moves. The patch anchors Loot BOTTOMLEFT to General TOPLEFT and queues Loot-only repairs after FCF_RestorePositionAndDimensions and FCF_StopDragging. If it returns, capture screenshots and errors before reload.
-2. Add release notes for the Loot fix and Forever profiles to NEXT_CHANGELOG.md before the next release. It currently has template comments only.
-3. Reconcile README with current behavior before the next release. It describes shared layout and spell exclusions, while later changelog entries describe dedicated Forever layout and complete native imports. Verify actual spell preservation with a backed-up test profile.
-
-## Evidence and gaps
+## Evidence and gaps from before the redesign
 
 - Retail: v2.7.10 changelog records placement validation across install presets without specifying the test environment. No confirmed current-build in-game pass found for either Loot fix, roles, combat or spec transitions.
 - Forever: README explicitly confirms in-game install and Edit Mode import on 1.60.1.70009 / 16001 with EUI 9.2.8. Later scale placement was marked pending. No confirmed current live regression pass found for bars, new role exports, CDM, combat or either Loot fix.
@@ -47,154 +51,3 @@ The guided installer applies OakUI role profiles, Blizzard Edit Mode layouts, EU
 
 - Which client confirmed the cast-bar fix and the Loot fix?
 - Should the historical Discord failure be revisited if the announcement is missing?
-
-## Complete comparison before documentation changes
-
-172 Retail files excluding internal .git data, 58 Forever files. All 58 shared. 41 byte-identical. The following 17 differ only by Retail CRLF vs Forever LF. Classified as incidental formatting drift (inference), no client requirement. No substantive drift or Forever-only paths.
-
-~~~
-AltSetup.lua
-CHANGELOG.md
-ChangelogTab.lua
-ChatFilters.lua
-ClientCompat.lua
-Core.lua
-EllesmereSelectiveImport.lua
-InstallerTab.lua
-InstallLogic.lua
-LICENSE
-OakNativeCorners.lua
-OakRoundThinBorder.lua
-OakUI_Installer.toc
-Profiles.lua
-RawImports.lua
-Visibility.lua
-Widgets.lua
-~~~
-
-Retail-only .git/ is intentional repository metadata, excluded from file counts. The following 10 tracked files are intentional checkout infrastructure (inferred from their roles). None is a client-specific runtime variant.
-
-~~~
-.github/workflows/discord-release.yml
-.github/workflows/wago-release.yml
-.gitignore
-.pkgmeta
-NEXT_CHANGELOG.md
-README.md
-RELEASING.md
-package-release.ps1
-release-addon.ps1
-sync-patreon-supporters.ps1
-~~~
-
-Remaining 104 Retail-only files are ignored local tooling, generated cache and package artifacts (inferred). Keep local. No need to deploy or delete them.
-
-<details><summary>Every ignored path</summary>
-
-~~~
-__pycache__/merge_oakfont_global.cpython-314.pyc
-dist-test/OakUI_Installer-v2.6.12-EllesmereEdition.zip
-dist-test/OakUI_Installer-v2.6.18-EllesmereEdition-test-20260725-224709.zip
-dist/OakUI_Installer-v1.41.2.zip
-dist/OakUI_Installer-v1.41.3-alpha1.zip
-dist/OakUI_Installer-v1.41.3-alpha2.zip
-dist/OakUI_Installer-v1.5.0.zip
-dist/OakUI_Installer-v1.5.1.zip
-dist/OakUI_Installer-v1.5.2.zip
-dist/OakUI_Installer-v1.5.3.zip
-dist/OakUI_Installer-v1.5.4.zip
-dist/OakUI_Installer-v2.0.0-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.0-beta1.zip
-dist/OakUI_Installer-v2.0.0-ellesmere-alpha1.zip
-dist/OakUI_Installer-v2.0.0-ellesmere-alpha2.zip
-dist/OakUI_Installer-v2.0.0-ellesmere-alpha3.1.zip
-dist/OakUI_Installer-v2.0.0-ellesmere-alpha3.zip
-dist/OakUI_Installer-v2.0.1-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.2-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.3-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.4-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.5-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.6-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.7-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.8-EllesmereEdition.zip
-dist/OakUI_Installer-v2.0.9-EllesmereEdition.zip
-dist/OakUI_Installer-v2.5-EllesmereEdition.zip
-dist/OakUI_Installer-v2.5.1-EllesmereEdition.zip
-dist/OakUI_Installer-v2.5.2-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.0-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.1-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.10-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.11-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.12-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.13-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.14-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.15-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.16-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.17-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.18-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.19-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.2-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.20-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.21-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.22-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.23-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.24-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.25-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.26-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.27-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.28.zip
-dist/OakUI_Installer-v2.6.29.zip
-dist/OakUI_Installer-v2.6.3-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.30.zip
-dist/OakUI_Installer-v2.6.31.zip
-dist/OakUI_Installer-v2.6.32.zip
-dist/OakUI_Installer-v2.6.33.zip
-dist/OakUI_Installer-v2.6.34.zip
-dist/OakUI_Installer-v2.6.35.zip
-dist/OakUI_Installer-v2.6.36.zip
-dist/OakUI_Installer-v2.6.37.zip
-dist/OakUI_Installer-v2.6.38.zip
-dist/OakUI_Installer-v2.6.39.zip
-dist/OakUI_Installer-v2.6.4-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.40.zip
-dist/OakUI_Installer-v2.6.41.zip
-dist/OakUI_Installer-v2.6.42.zip
-dist/OakUI_Installer-v2.6.43.zip
-dist/OakUI_Installer-v2.6.44.zip
-dist/OakUI_Installer-v2.6.45.zip
-dist/OakUI_Installer-v2.6.5-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.6-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.7-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.8-EllesmereEdition.zip
-dist/OakUI_Installer-v2.6.9-EllesmereEdition.zip
-dist/OakUI_Installer-v2.7.0.zip
-dist/OakUI_Installer-v2.7.1.zip
-dist/OakUI_Installer-v2.7.10.zip
-dist/OakUI_Installer-v2.7.11.zip
-dist/OakUI_Installer-v2.7.12.zip
-dist/OakUI_Installer-v2.7.13.zip
-dist/OakUI_Installer-v2.7.15.zip
-dist/OakUI_Installer-v2.7.16.zip
-dist/OakUI_Installer-v2.7.2.zip
-dist/OakUI_Installer-v2.7.3.zip
-dist/OakUI_Installer-v2.7.4.zip
-dist/OakUI_Installer-v2.7.5.zip
-dist/OakUI_Installer-v2.7.6.zip
-dist/OakUI_Installer-v2.7.7.zip
-dist/OakUI_Installer-v2.7.8-preflight.zip
-dist/OakUI_Installer-v2.7.8.zip
-dist/OakUI_Installer-v2.7.9.zip
-dist/before-extra-bars-fix-20261107-090019/ClientCompat.lua
-dist/before-extra-bars-fix-20261107-090019/Visibility.lua
-dist/forever-before-visibility-fix-20261106-103721/ClientCompat.lua
-dist/forever-before-visibility-fix-20261106-103721/EllesmereSelectiveImport.lua
-dist/forever-before-visibility-fix-20261106-103721/InstallerTab.lua
-dist/forever-before-visibility-fix-20261106-103721/Visibility.lua
-dist/forever-visibility-checks/ELLESMERE_PROFILE_FOREVER.lua
-dist/forever-visibility-checks/ELLESMERE_PROFILE_FOREVER_HEALS.lua
-dist/forever-visibility-checks/forever-visibility-tests.lua
-dist/release-notes-2.7.11.md
-dist/release-notes-2.7.12.md
-merge_oakfont_global.py
-~~~
-</details>

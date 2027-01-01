@@ -7,20 +7,21 @@ OakUI Installer delivers the OakUI suite through a guided, one-click installer. 
 OakUI now supports WoW Forever Beta and Retail in the same addon. Forever installation and Edit Mode import were confirmed in-game on client `1.60.1.70009` (interface `16001`) with EllesmereUI `9.2.8`. Beta client updates may require further compatibility fixes.
 
 - Install the same `OakUI_Installer` folder on either client; Retail keeps its existing behavior.
-- Forever excludes DBM, BigWigs, Blizzi Party Tools, wMarker, Mythic+ forces, and Dragon Riding integrations.
-- Forever imports OakUI's supported EUI styling and the same OakUI Blizzard Edit Mode layout used on Retail. Layout import is included in fresh installs and is also available separately from the Installer and Raw Imports tabs.
+- Forever excludes DBM, BigWigs, wMarker, Mythic+ forces, and Dragon Riding integrations.
+- Forever imports OakUI's supported EUI styling and the same OakUI Blizzard Edit Mode layout used on Retail. Layout import is included in fresh installs and is also available separately with `/oaklayout` or from Help, Copy profile text.
 - The current EUI Cooldown Manager, AuraBuff Reminders, and Quickdraw setup is retained rather than replaced with Retail spell configuration. Retail spec assignments and condition overrides are excluded. Select the Tank/DPS or Healer profile manually.
-- Use `/oaklayout` or the Installer's **Import Layout** button to import and select the OakUI Edit Mode layout separately.
+- Use `/oaklayout` to import and select the OakUI Edit Mode layout separately.
 - Run `/oak`, install the desired profile, accept the reload prompt, and check the layout, visibility toggles, combat, and group changes. BugSack errors are useful for beta follow-up fixes.
 
 ## Highlights
 
 - one-click installation flow for the OakUI flagship suite
-- built-in chat layout and chat filter tools
+- three chat setups to choose from: a separate Loot window, a Loot tab, or the WoW default
+- tweaks labelled by whether OakUI or EllesmereUI provides them
+- a short tour after the first install
 - bundled raw import strings as a manual fallback
 - custom font setup guidance
-- in-game changelog tab
-- resizable installer window with persistent module-driven layout
+- updates setting by setting, which leave your own changes alone unless you pick them, or Apply All
 
 ## Requirements
 
@@ -45,13 +46,14 @@ Use the path for your client.
 
 ## Usage
 
-Open the OakUI installer in-game and follow the guided tabs to import the OakUI suite, apply chat layout changes, or copy raw profile strings.
+Type `/oak` in-game. Install walks you through the setup, Update lists what OakUI changed so you can pick, and Tweaks changes how OakUI behaves. Raw profile strings are under Help.
 
 ## Files
 
 - [OakUI_Installer.toc](OakUI_Installer.toc) loads the addon and declares metadata
 - [Profiles.lua](Profiles.lua) stores version info, profile strings, and the in-addon changelog
-- [Core.lua](Core.lua) builds the main installer frame and routes between tabs
+- [Core.lua](Core.lua) builds the main window and runs the steps that follow a reload
+- [Widgets.lua](Widgets.lua) holds the shared colours and controls
 - [InstallerTab.lua](InstallerTab.lua) powers the primary one-click installation flow
 - [RawImports.lua](RawImports.lua) exposes fallback import strings
 - [ChatLayout.lua](ChatLayout.lua) and [ChatFilters.lua](ChatFilters.lua) manage chat setup helpers
