@@ -8,17 +8,15 @@ local OAK_FONTS = {
     ["OakUI Font"] = MEDIA_PATH .. "OakFont.ttf",
     ["Basic OakUI Font"] = MEDIA_PATH .. "OakFont.ttf",
     ["OakCombatFont"] = MEDIA_PATH .. "OakCombatFont.ttf",
-    ["OakUI Arial Narrow"] = FONT_PATH .. "ARIALN.ttf",
+    ["OakUI Arial Narrow"] = MEDIA_PATH .. "OakCombatFont.ttf",
     ["Electrofied"] = FONT_PATH .. "electr.ttf",
     ["Electrofied Bold"] = FONT_PATH .. "electrb.ttf",
     ["Electrofied Bold Italic"] = FONT_PATH .. "electrbi.ttf",
     ["Electrofied Italic"] = FONT_PATH .. "electri.ttf",
-    ["OakUI Friz Quadrata"] = FONT_PATH .. "FRIZQT__.ttf",
-    ["OakUI Morpheus"] = FONT_PATH .. "MORPHEUS.ttf",
-    ["OakUI Skurri"] = FONT_PATH .. "SKURRI.ttf",
+    ["OakUI Friz Quadrata"] = MEDIA_PATH .. "OakCombatFont.ttf",
+    ["OakUI Morpheus"] = MEDIA_PATH .. "OakCombatFont.ttf",
+    ["OakUI Skurri"] = MEDIA_PATH .. "OakCombatFont.ttf",
 }
-
-addonTable.OakFontFallbacks = OAK_FONTS
 
 local function GetLSM()
     return _G.LibStub and _G.LibStub("LibSharedMedia-3.0", true)

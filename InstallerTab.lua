@@ -1,1135 +1,914 @@
-local addonName, addonTable = ...
+local _, addonTable = ...
+local Kit = addonTable.Kit
+local WIDTH = Kit.CONTENT_WIDTH
 
-local function TrimText(value)
-    return tostring(value or ""):gsub("^%s+", ""):gsub("%s+$", "")
+local OPTIONAL_PROFILES = {
+    { key = "dbm", name = "DBM", folder = "DBM-Core", injector = "DBM" },
+    { key = "bigwigs", name = "BigWigs", folder = "BigWigs", injector = "BigWigs" },
+    { key = "wmarker", name = "wMarker", folder = "wMarker", injector = "WMarker" },
+}
+
+function addonTable.IsOakOptionalProfileReady(key)
+    if addonTable.IsForever then return false end
+    for _, profile in ipairs(OPTIONAL_PROFILES) do
+        if profile.key == key then
+            local name, _, _, _, reason = C_AddOns.GetAddOnInfo(profile.folder)
+            return name ~= nil and reason ~= "MISSING"
+                and C_AddOns.GetAddOnEnableState(profile.folder, UnitName("player")) ~= 0
+        end
+    end
+    return false
 end
 
-local function IsAddonReady(folder)
-    if not folder then return true end
-    if not C_AddOns or not C_AddOns.GetAddOnInfo then return false end
-    local name, _, _, _, reason = C_AddOns.GetAddOnInfo(folder)
-    if not name or reason == "MISSING" then return false end
-    if C_AddOns.GetAddOnEnableState and C_AddOns.GetAddOnEnableState(folder, UnitName("player")) == 0 then
-        return false
+-- ==========================================
+-- INSTALLING
+-- ==========================================
+local function Trim(text)
+    return (tostring(text or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function GetStoredProfile(name)
+    local db = _G.EllesmereUIDB
+    return type(db) == "table" and type(db.profiles) == "table" and type(db.profiles[name]) == "table" and db.profiles[name]
+end
+
+-- The profile an update can be worked out for: one OakUI installed for this
+-- role, or the practice copy.
+local function CanUpdate(state, role)
+    local name = state.names[role]
+    return state.roles[role] and GetStoredProfile(name) ~= false
+        and (state.practice ~= nil or addonTable.FindOakProfileRole(name) == role)
+end
+
+-- Install updates what is already there. A profile with one of the chosen names
+-- that OakUI did not install still goes through the full install, which warns
+-- before it replaces anything.
+local function IsUpdate(state)
+    local found = false
+    for _, role in ipairs({ "dps", "heals" }) do
+        if CanUpdate(state, role) then
+            found = true
+        elseif state.roles[role] and GetStoredProfile(state.names[role]) then
+            return false
+        end
     end
+    return found
+end
+
+local function PrintError(what, err)
+    print("|cffff0000[OakUI]|r " .. what .. ": " .. tostring(err))
+end
+
+-- Returns why the install cannot start, or nil.
+local function GetInstallProblem(state)
+    if InCombatLockdown() then return "You are in combat. Leave combat, then install." end
+    local EUI = _G.EllesmereUI
+    if not C_AddOns.IsAddOnLoaded("EllesmereUI") or not EUI or type(EUI.ImportProfile) ~= "function" then
+        return "EllesmereUI is not loaded. Install or enable it, reload, then come back."
+    end
+    for role, name in pairs(state.names) do
+        if state.roles[role] then
+            if name == "" then return "Give the profile a name. You can do that on the first step." end
+            if name == "Default" then
+                return "OakUI won't replace EllesmereUI's Default profile. Pick another name on the first step."
+            end
+        end
+    end
+    if state.roles.dps and state.roles.heals and state.names.dps == state.names.heals then
+        return "The two profiles need different names. Change one on the first step."
+    end
+end
+
+local function GetProfilesToReplace(state)
+    local names = {}
+    for _, role in ipairs({ "dps", "heals" }) do
+        if state.roles[role] and GetStoredProfile(state.names[role]) then names[#names + 1] = state.names[role] end
+    end
+    return names
+end
+
+-- Returns true, or false and what went wrong.
+local function ApplyInstall(state)
+    local problem = GetInstallProblem(state)
+    if problem then return false, problem end
+    local Inj = addonTable.Injectors
+    local syncRoles = addonTable.GetOakRoleSync()
+
+    for _, name in ipairs(GetProfilesToReplace(state)) do
+        if type(_G.EllesmereUI.DeleteProfile) ~= "function" then
+            return false, "This EllesmereUI version can't replace a profile. Pick another name on the first step."
+        end
+        addonTable.SaveOakPlayerRecords(name)
+        if type(_G.EllesmereUI.ProfileBackup_Take) == "function" then
+            pcall(_G.EllesmereUI.ProfileBackup_Take, "import", nil, "profile", name)
+        end
+        local ok, err = pcall(_G.EllesmereUI.DeleteProfile, name)
+        if not ok then return false, "EllesmereUI could not replace " .. name .. ": " .. tostring(err) end
+    end
+
+    addonTable.SetOakLayoutPreset(state.layoutKey)
+    -- Set before the import, so the imported profiles get the right corners.
+    addonTable.ApplyOakInstallerRoundedBorders({ all = state.rounded })
+
+    local imported = {}
+    for _, role in ipairs({ "dps", "heals" }) do
+        if state.roles[role] then
+            local ok, err = pcall(Inj.Ellesmere, state.names[role], role)
+            if not ok then PrintError("Could not import " .. state.names[role], err) end
+            imported[role] = ok and GetStoredProfile(state.names[role]) ~= false
+        end
+    end
+    if not imported.dps and not imported.heals then
+        return false, "EllesmereUI did not accept the profile. The reason is in your chat window."
+    end
+
+    local editModeReady = addonTable.ImportOakEditModeLayout(false)
+    pcall(addonTable.ApplyOakFontPreset)
+    for role in pairs(imported) do
+        if imported[role] then addonTable.RegisterOakRoleProfileName(role, state.names[role]) end
+    end
+
+    local chatReady, chatProblem = addonTable.ApplyOakChatChoice(state.chatMode)
+    if not chatReady then PrintError("Chat was not changed", chatProblem) end
+
+    if state.switchWithSpec and imported.dps and imported.heals then
+        addonTable.AssignOakEllesmereProfilesToSpecs(state.names.dps, state.names.heals)
+    end
+    addonTable.ApplyOakInstallerRoundedBorders({ all = state.rounded })
+
+    for _, profile in ipairs(OPTIONAL_PROFILES) do
+        if state.optional[profile.key] and addonTable.IsOakOptionalProfileReady(profile.key) then
+            local name = imported.dps and state.names.dps or state.names.heals
+            local ok, err = pcall(Inj[profile.injector], name, "dps")
+            if not ok then PrintError("Could not install the " .. profile.name .. " profile", err) end
+        end
+    end
+
+    local ok, err = pcall(addonTable.SetOakInstallActiveEllesmereProfile,
+        state.names.dps, state.names.heals, imported.dps == true, imported.heals == true)
+    if not ok then PrintError("Could not switch to the new profile", err) end
+
+    -- These write to the active profile, so they come after the switch.
+    local visibility = {
+        unitFrames = state.hide.unit,
+        actionBars = state.hide.bars,
+        cdm = state.hide.cdm,
+        chat = state.hide.chat,
+        showPlayerInGroup = true,
+        chatLineFade = state.hide.chat,
+        disableChatFade = not state.hide.chat,
+    }
+    addonTable.ApplyOakInstallerVisibilityTweaks(visibility)
+    ok, err = pcall(addonTable.ApplyOakFirstInstallDefaults)
+    if not ok then PrintError("Could not apply the default tweaks", err) end
+    -- Last, so the reload copies these choices to the other role too.
+    if imported.dps and imported.heals then syncRoles = state.syncRoles end
+    if syncRoles then addonTable.SetOakRoleSync(true) end
+    if addonTable.IsForever and imported.dps and imported.heals then
+        if state.followTalents then addonTable.SetOakHealSet(state.healSet) end
+        addonTable.SetOakFollowTalents(state.followTalents)
+    end
+
+    addonTable.SetOakAutoAddSpells(state.autoAddSpells)
+
+    addonTable.MarkInstallerComplete()
+    addonTable.MarkInstallerVisibilityAfterReload(visibility)
+    addonTable.MarkEllesmereCDMRepopulateAfterReload()
+    addonTable.MarkOakChatGeometryAfterReload()
+    addonTable.MarkTourAfterReload()
+    return true, not editModeReady and "The Edit Mode layout could not be imported. After the reload, type /oaklayout to try it again." or nil
+end
+
+-- ==========================================
+-- UPDATING WHAT IS ALREADY INSTALLED
+-- ==========================================
+local function IsHealer()
+    if addonTable.IsForever or type(GetSpecialization) ~= "function" then return false end
+    local index = GetSpecialization()
+    return index ~= nil and GetSpecializationRole(index) == "HEALER"
+end
+
+-- Forever keeps its action bars up, so a new player can find them.
+local function NewHidden()
+    return { unit = true, bars = not addonTable.IsForever, cdm = true, chat = true }
+end
+
+local function GetUpdateTargets(state)
+    local targets = {}
+    for _, role in ipairs({ "dps", "heals" }) do
+        if CanUpdate(state, role) then targets[#targets + 1] = { profile = state.names[role], role = role } end
+    end
+    return targets
+end
+
+local function GetNewRole(state)
+    for _, role in ipairs({ "dps", "heals" }) do
+        if state.roles[role] and not CanUpdate(state, role) then return role end
+    end
+end
+
+local HIDE_ROWS = {
+    { key = "bars", option = "actionBars", title = "Action bars" },
+    { key = "unit", option = "unitFrames", title = "Player frame" },
+    { key = "cdm", option = "cdm", title = "Cooldowns" },
+    { key = "chat", option = "chat", title = "Chat background" },
+}
+
+local function HasOptionalProfile(key, name)
+    if key == "dbm" then return type(_G.DBM_AllSavedOptions) == "table" and _G.DBM_AllSavedOptions[name] ~= nil end
+    local db = key == "bigwigs" and _G.BigWigs3DB or key == "wmarker" and _G.wMarkerAceDB
+    return type(db) == "table" and type(db.profiles) == "table" and db.profiles[name] ~= nil
+end
+
+-- What a new install sets besides the profile, as rows for the update list.
+-- Only what differs from this character's setup is listed.
+local SETUP_HELP = {
+    ["Profile in use"] = "Switches this character to the OakUI profile. The one you use now stays in EllesmereUI.",
+    ["Rounded corners"] = "Gives frames, bars, meters and icons the same rounded corners.",
+    ["UI scale"] = "Sets the scale that OakUI's layout was made for at your resolution.",
+    ["Blizzard Edit Mode layout"] = "Moves the pieces that still use Blizzard's Edit Mode to OakUI's places. You can switch back in Edit Mode.",
+    ["Chat windows"] = "Sets up your chat windows like OakUI, with Loot in a window of its own. This replaces the chat windows of this character.",
+    ["Auto add spells to action bars"] = "Stops WoW from putting new spells on your action bars by itself.",
+}
+
+local function GetSetupRows(state)
+    local rows = {}
+    local function Add(title, where, change, status, replaces, apply)
+        local row = {
+            setup = true, key = "setup:" .. title, part = { key = "setup", label = "Setup" },
+            title = title, where = where, change = change, status = status, mine = replaces, apply = apply,
+            help = SETUP_HELP[title] or where .. ".",
+        }
+        rows[#rows + 1] = row
+        return row
+    end
+
+    local active = _G.EllesmereUIDB.activeProfile
+    if active ~= state.names.dps and active ~= state.names.heals then
+        local target = state.roles.dps and state.names.dps or state.names.heals
+        if state.roles.dps and state.roles.heals and IsHealer() then target = state.names.heals end
+        Add("Profile in use", "This character", active .. "  to  " .. target, "Your " .. active .. " profile is kept", false, function()
+            addonTable.SetOakInstallActiveEllesmereProfile(state.names.dps, state.names.heals, state.roles.dps, state.roles.heals)
+        end).ticked = true
+    else
+        -- These read and change the profile in use.
+        local current, wanted = addonTable.GetOakInstallerVisibility(), NewHidden()
+        for _, entry in ipairs(HIDE_ROWS) do
+            if wanted[entry.key] and not current[entry.option] then
+                Add(entry.title, "Hidden until needed", "Shown  to  Hidden", "Replaces your choice", true, function()
+                    local options = { [entry.option] = true }
+                    if entry.key == "unit" then options.showPlayerInGroup = true end
+                    if entry.key == "chat" then options.chatLineFade, options.disableChatFade = true, false end
+                    addonTable.ApplyOakInstallerVisibilityTweaks(options)
+                    addonTable.MarkInstallerVisibilityAfterReload(addonTable.GetOakInstallerVisibility())
+                end)
+            end
+        end
+        if not addonTable.GetOakInstallerRoundedBorders() then
+            Add("Rounded corners", "All frames, bars, meters and icons", "Not on all  to  All", "Replaces your choice", true, function()
+                addonTable.ApplyOakInstallerRoundedBorders({ all = true })
+            end)
+        end
+    end
+
+    local preset, scale = addonTable.GetOakRecommendedLayoutPreset(), UIParent:GetScale()
+    if preset and math.abs(preset.scale - scale) > 0.005 then
+        Add("UI scale", "The size of everything on your screen", string.format("%.2f  to  %.2f", scale, preset.scale), "Replaces your scale", true, function()
+            addonTable.SetOakLayoutPreset(preset.key)
+            addonTable.ApplyOakEllesmereUIScale(_G.EllesmereUIDB)
+        end)
+    end
+
+    local layout = addonTable.GetActiveEditModeLayoutName()
+    if layout ~= "OakUI" then
+        Add("Blizzard Edit Mode layout", "Places the pieces EllesmereUI doesn't replace", (layout or "Unknown") .. "  to  OakUI",
+            "Your own layout is kept", false, function()
+                if not addonTable.EnsureOakEditModeActive() and not addonTable.ImportOakEditModeLayout(false) then
+                    PrintError("The Edit Mode layout was not changed", "type /oaklayout after the reload to try again")
+                end
+            end)
+    end
+
+    local chatMode = addonTable.GetOakChatMode()
+    if chatMode ~= "window" then
+        Add("Chat windows", "This character", Kit.ChatChoiceName(chatMode) .. "  to  " .. Kit.ChatChoiceName("window"),
+            "Replaces your chat windows", true, function()
+                local ok, problem = addonTable.ApplyOakChatChoice("window")
+                if not ok then PrintError("Chat was not changed", problem) end
+            end)
+    end
+    if addonTable.GetOakAutoAddSpells() then
+        Add("Auto add spells to action bars", "WoW setting, this character", "On  to  Off", "Replaces your choice", true,
+            function() addonTable.SetOakAutoAddSpells(false) end)
+    end
+
+    local name = state.roles.dps and state.names.dps or state.names.heals
+    for _, profile in ipairs(OPTIONAL_PROFILES) do
+        if addonTable.IsOakOptionalProfileReady(profile.key) then
+            local exists = HasOptionalProfile(profile.key, name)
+            Add(profile.name .. " profile", "Sets up " .. profile.name .. " to match OakUI", exists and "Put back OakUI's" or "New",
+                exists and "Replaces your " .. profile.name .. " changes" or "Switches " .. profile.name .. " to it", exists, function()
+                    local ok, err = pcall(addonTable.Injectors[profile.injector], name, "dps")
+                    if not ok then PrintError("Could not install the " .. profile.name .. " profile", err) end
+                end)
+        end
+    end
+    return rows
+end
+
+-- Returns true, or false and what went wrong.
+local function ApplyUpdate(state, picked)
+    local problem = GetInstallProblem(state)
+    if problem then return false, problem end
+    local targets, newRole = GetUpdateTargets(state), GetNewRole(state)
+    -- Practice only touches its own copy. The rest would reach the real setup.
+    if state.practice then return addonTable.ApplyOakInstallUpdate(targets, picked) end
+
+    if newRole then
+        local previous = _G.EllesmereUIDB.activeProfile
+        local ok, err = pcall(addonTable.Injectors.Ellesmere, state.names[newRole], newRole)
+        if not ok then PrintError("Could not import " .. state.names[newRole], err) end
+        if not ok or not GetStoredProfile(state.names[newRole]) then
+            return false, "EllesmereUI did not accept the new profile. The reason is in your chat window."
+        end
+        addonTable.RegisterOakRoleProfileName(newRole, state.names[newRole])
+        if _G.EllesmereUIDB.activeProfile ~= previous and GetStoredProfile(previous) then _G.EllesmereUI.SwitchProfile(previous) end
+    end
+    -- These go first: the update keeps every setting that is not ticked as it is
+    -- by then, and the profile in use decides which one they change.
+    for row in pairs(picked) do
+        if row.setup and row.ticked then row.apply() end
+    end
+    for row in pairs(picked) do
+        if row.setup and not row.ticked then row.apply() end
+    end
+    local ok, err = addonTable.ApplyOakInstallUpdate(targets, picked)
+    if not ok then return false, err end
+
+    if newRole then
+        if state.syncRoles then addonTable.SetOakRoleSync(true, state.names[newRole == "dps" and "heals" or "dps"]) end
+        if addonTable.IsForever then
+            if state.followTalents then addonTable.SetOakHealSet(state.healSet) end
+            addonTable.SetOakFollowTalents(state.followTalents)
+        elseif state.switchWithSpec then
+            addonTable.AssignOakEllesmereProfilesToSpecs(state.names.dps, state.names.heals)
+        end
+        addonTable.MarkEllesmereCDMRepopulateAfterReload()
+    end
+    addonTable.MarkInstallerComplete()
     return true
 end
 
-function addonTable.GetOakBlizziRecommendation()
-    if addonTable.IsForever or not C_AddOns or not C_AddOns.GetAddOnInfo then return nil end
-    local name, _, _, _, reason = C_AddOns.GetAddOnInfo("BliZzi_Interrupts")
-    if name and reason ~= "MISSING" then
-        return "Blizzi Party Tools detected. OakUI now uses EUI's Interrupt Tracker. We recommend disabling Blizzi in the AddOns menu."
-    end
-end
-
-local OPTIONAL_PROFILE_FOLDERS = {
-    dbm = "DBM-Core",
-    bigwigs = "BigWigs",
-    wmarker = "wMarker",
+-- ==========================================
+-- STEPS
+-- ==========================================
+local INSTALL_STEPS = { "Role", "Screen", "Look", "Chat", "Review" }
+local UPDATE_STEPS = { "Role", "Update" }
+local TITLES = {
+    Role = "What do you play?", Screen = "Does this match your screen?", Look = "How much should stay on screen?",
+    Chat = "How do you want your chat?", Review = "Ready to install", Update = "Choose what to update",
 }
 
-local function IsOptionalProfileReady(key)
-    if addonTable.IsForever then return false end
-    return IsAddonReady(OPTIONAL_PROFILE_FOLDERS[key])
-end
-
-local function OptionalProfileEnabled(options, key)
-    return IsOptionalProfileReady(key) and not (options and options.optionalProfiles and options.optionalProfiles[key] == false)
-end
-
-local function BuildInstallerAddons(Inj, cWrap, ShowCopyBox)
-    local baseUrl = "https://www.curseforge.com/wow/addons/ellesmere-ui"
-    local addons = {
-        { name = "Ellesmere UI Profile", folder = "EllesmereUI", url = baseUrl, func = Inj.BaseUI, requiresReload = true, hasRoles = true, includeInAll = true },
-        {
-            name = "Blizzard Edit Mode (Layout)",
-            folder = nil,
-            buttonText = "Import Layout",
-            installedText = "Imported!",
-            func = function()
-                if Inj.EditMode and Inj.EditMode() then return end
-                ShowCopyBox(Inj.GetEditMode(), cWrap .. "1.|r Press CTRL+C to copy the text below.\n" .. cWrap .. "2.|r Open ESC -> Edit Mode.\n" .. cWrap .. "3.|r Click the Layout Dropdown -> Import -> Paste.")
-            end,
-            manual = true,
-            includeInAll = true,
-            requiresReload = true,
-        },
-        {
-            name = "OakUI Chat Layout",
-            folder = nil,
-            buttonText = "Apply Layout",
-            installedText = "Applied!",
-            func = function()
-                if addonTable.QueueOakChatLayoutAfterReload then
-                    addonTable.QueueOakChatLayoutAfterReload()
-                end
-            end,
-            manual = true,
-            includeInAll = true,
-            requiresReload = true,
-        },
-        { name = "DBM (Optional)", folder = "DBM-Core", url = "https://www.curseforge.com/wow/addons/deadly-boss-mods", func = Inj.DBM, requiresReload = false },
-        { name = "BigWigs (Optional)", folder = "BigWigs", url = "https://www.curseforge.com/wow/addons/big-wigs", func = Inj.BigWigs, requiresReload = false },
-        { name = "wMarker (Optional)", folder = "wMarker", url = "https://www.curseforge.com/wow/addons/wmarker", func = Inj.WMarker, requiresReload = false },
+local function NewState()
+    local healer = IsHealer()
+    local preset = addonTable.GetOakRecommendedLayoutPreset()
+    local roles, names = { dps = not healer, heals = healer }, {}
+    local practice, practiceRole = addonTable.GetOakPracticeProfile()
+    local installed = {}
+    for _, role in ipairs({ "dps", "heals" }) do
+        -- The profile in use wins over the one installed last.
+        local active = _G.EllesmereUIDB and _G.EllesmereUIDB.activeProfile
+        local name = active and addonTable.FindOakProfileRole(active) == role and active or addonTable.GetOakSyncedRoleProfileName(role)
+        installed[role] = GetStoredProfile(name) ~= false
+        names[role] = installed[role] and name or addonTable.GetOakEllesmereRoleProfileName(role)
+    end
+    if practice then
+        roles = { dps = practiceRole == "dps", heals = practiceRole == "heals" }
+        names[practiceRole] = practice
+    elseif installed.dps or installed.heals then
+        roles = installed
+    end
+    return {
+        practice = practice,
+        roles = roles,
+        names = names,
+        switchWithSpec = not addonTable.IsForever,
+        -- With both installed, a reinstall leaves this as the player has it.
+        syncRoles = not (installed.dps and installed.heals) or addonTable.GetOakRoleSync(),
+        -- Forever only, and the player's choice.
+        followTalents = addonTable.IsForever and addonTable.GetOakFollowTalents(),
+        healSet = addonTable.IsForever and (addonTable.GetOakHealSet() or 2),
+        layoutKey = preset and preset.key or "native",
+        hide = NewHidden(),
+        rounded = true,
+        autoAddSpells = OakUI_DB.autoAddSpells == true,
+        chatMode = "window",
+        optional = { dbm = true, bigwigs = true, wmarker = true },
     }
+end
+
+local function DescribeRoles(state)
+    local names = {}
+    if state.roles.dps then names[#names + 1] = state.names.dps end
+    if state.roles.heals then names[#names + 1] = state.names.heals end
+    return table.concat(names, " and ")
+end
+
+local function BuildRoleStep(step, state)
+    local cards = {}
+    local nameRow, healRow, sync, switch, healChoice
+    -- Forever has one more question to fit under the cards.
+    local cardHeight = addonTable.IsForever and 58 or 68
+    local cardStep = addonTable.IsForever and 63 or 78
+    local nameY = -54 - 3 * cardStep
+    local function Pick(dps, heals)
+        return function()
+            if state.practice then return end
+            state.roles.dps, state.roles.heals = dps, heals
+            step:Refresh()
+        end
+    end
+    local function Is(dps, heals)
+        return function() return state.roles.dps == dps and state.roles.heals == heals end
+    end
+    local healer = IsHealer()
+    local function Recommend(text, matches)
+        return matches and not addonTable.IsForever and text .. ". Matches your current spec." or text .. "."
+    end
+    cards[1] = Kit.Card(step, WIDTH, cardHeight, "Tank or DPS", Recommend("One profile for tanking and damage", not healer), Is(true, false), Pick(true, false))
+    cards[2] = Kit.Card(step, WIDTH, cardHeight, "Healer", Recommend("One profile for healing", healer), Is(false, true), Pick(false, true))
+    cards[3] = Kit.Card(step, WIDTH, cardHeight, "Both", "Installs the two profiles, so you can switch. Only the party and raid frames differ.", Is(true, true), Pick(true, true))
+    for index, card in ipairs(cards) do card:SetPoint("TOPLEFT", 0, -46 - (index - 1) * cardStep) end
+
+    local function NameInput(role, label)
+        local row = CreateFrame("Frame", nil, step)
+        row:SetSize(346, 62)
+        local title = Kit.Text(row, 13, "muted", label)
+        title:SetPoint("TOPLEFT")
+        local input = Kit.Input(row, 346)
+        input:SetPoint("TOPLEFT", 0, -20)
+        input:SetMaxLetters(40)
+        input:SetText(state.names[role])
+        input:SetCursorPosition(0)
+        input:SetScript("OnTextChanged", function(self)
+            state.names[role] = Trim(self:GetText())
+            if step.Refresh then step:Refresh() end
+        end)
+        return row
+    end
+    nameRow = NameInput("dps", "Tank and DPS profile name")
+    healRow = NameInput("heals", "Healer profile name")
+    sync = Kit.Toggle(step, WIDTH, "Keep both profiles the same", "A change in one is copied to the other, except party and raid frames, positions and sizes.",
+        function() return state.syncRoles end, function(on) state.syncRoles = on end)
+    sync:SetPoint("TOPLEFT", 0, nameY - 70)
     if addonTable.IsForever then
-        return { addons[1], addons[2], addons[3] }
+        switch = Kit.Toggle(step, WIDTH, "Switch with my talents", "Changes to the healer profile with your healing talents, and back again.",
+            function() return state.followTalents end, function(on)
+                state.followTalents = on
+                step:Refresh()
+            end)
+        healChoice = Kit.HealChoice(step, WIDTH, function() return state.healSet end, function(key) state.healSet = key end)
+        healChoice:SetPoint("TOPLEFT", switch, "BOTTOMLEFT", 0, -8)
+    else
+        switch = Kit.Toggle(step, WIDTH, "Switch with my spec", "Changes to the healer profile when you change to a healing spec, and back again.",
+            function() return state.switchWithSpec end, function(on) state.switchWithSpec = on end)
     end
-    return addons
+    switch:SetPoint("TOPLEFT", sync, "BOTTOMLEFT")
+    local notice = Kit.Notice(step, WIDTH)
+    notice:SetPoint("TOPLEFT", 0, nameY - 76)
+
+    function step:Refresh()
+        for _, card in ipairs(cards) do card:Refresh() end
+        nameRow:SetShown(state.roles.dps and not state.practice)
+        healRow:SetShown(state.roles.heals and not state.practice)
+        nameRow:SetPoint("TOPLEFT", 0, nameY)
+        healRow:SetPoint("TOPLEFT", state.roles.dps and 370 or 0, nameY)
+        -- With both roles installed, these stay as the player has them now.
+        local isUpdate, hasNew = IsUpdate(state), GetNewRole(state) ~= nil
+        local both = state.roles.dps and state.roles.heals and (not isUpdate or hasNew)
+        sync:SetShown(both)
+        switch:SetShown(both)
+        if state.practice then
+            notice:SetMessage("This is the practice copy. Next shows what an update would change. Nothing here reaches your own profiles.")
+        elseif isUpdate and not both then
+            notice:SetMessage("You already have " .. DescribeRoles(state)
+                .. ". Next shows what OakUI would change, and you pick what to take. For a separate copy, type a new name.")
+        else
+            notice:SetMessage(nil)
+        end
+        if healChoice then
+            healChoice:SetShown(both and state.followTalents)
+            healChoice:Refresh()
+        end
+    end
 end
 
-local function SelectionPreset(mode)
-    local selected = {}
-    local function Walk(node, parentSelected)
-        if type(node) ~= "table" then return end
-        if not node.header then
-            if mode == "all" then
-                selected[node.id] = true
-                parentSelected = true
-            elseif mode == "recommended" and node.recommended and not parentSelected then
-                selected[node.id] = true
-                parentSelected = true
-            end
-        end
-        for _, child in ipairs(node.children or {}) do
-            Walk(child, parentSelected)
+local function BuildScreenStep(step, state)
+    local recommended, others, detected = addonTable.GetOakLayoutPresetGroups()
+    local intro = Kit.Text(step, 15, "soft", detected and detected.width
+        and "Your screen is " .. detected.width .. "x" .. detected.height .. ". A lower scale makes everything smaller."
+        or "Your screen size could not be read, so pick it from the list.", WIDTH)
+    intro:SetPoint("TOPLEFT", 0, -42)
+    local scroll = Kit.Scroll(step, WIDTH, 360)
+    scroll:SetPoint("TOPLEFT", 0, -76)
+
+    local cards, showOthers = {}, not (detected and detected.width)
+    local cardWidth = (WIDTH - 32) / 2
+    local function AddCards(presets, isOther)
+        for _, preset in ipairs(presets) do
+            local card = Kit.Card(scroll.child, cardWidth, 68, preset.label, preset.desc,
+                function() return state.layoutKey == preset.key end,
+                function()
+                    state.layoutKey = preset.key
+                    step:Refresh()
+                end)
+            card.isOther = isOther
+            cards[#cards + 1] = card
         end
     end
-    for _, node in ipairs(addonTable.EllesmereSelectiveTree or {}) do Walk(node, false) end
-    return selected
+    AddCards(recommended, false)
+    AddCards(others, true)
+    local more = Kit.Button(scroll.child, "Show other screen sizes", false, function()
+        showOthers = not showOthers
+        step:Refresh()
+    end)
+
+    function step:Refresh()
+        local count = 0
+        for _, card in ipairs(cards) do
+            local shown = not card.isOther or showOthers
+            card:SetShown(shown)
+            if shown then
+                card:SetPoint("TOPLEFT", (count % 2) * (cardWidth + 12), -math.floor(count / 2) * 80)
+                card:Refresh()
+                count = count + 1
+            end
+        end
+        local y = math.ceil(count / 2) * 80
+        more:SetLabel(showOthers and "Show only my screen size" or "Show other screen sizes")
+        more:SetPoint("TOPLEFT", 0, -y - 4)
+        scroll:SetContentHeight(y + 52, true)
+    end
 end
 
-function addonTable.BuildInstallerUI(parentFrame)
-    local Inj = addonTable.Injectors
-    local cWrap = addonTable.cWrap
-    local colors = addonTable.colors
-    local r, g, b = colors.r, colors.g, colors.b
-    local MakeFlatButton = addonTable.MakeFlatButton
-    local SkinScrollbar = addonTable.SkinScrollbar
-    local ShowCopyBox = addonTable.ShowCopyBox
+local LOOKS = {
+    { key = "bars", title = "Hide action bars", desc = "Move your mouse over them to show them" },
+    { key = "unit", title = "Hide player frame", desc = "Returns with a target, in a group or when hurt" },
+    { key = "cdm", title = "Hide cooldowns", desc = "Returns when you have a target" },
+    { key = "chat", title = "Hide chat background", desc = "Leaves only the text, and lines fade away" },
+}
 
-    local FlagshipAddons = BuildInstallerAddons(Inj, cWrap, ShowCopyBox)
-    addonTable.FlagshipAddons = FlagshipAddons
-
-    local function GetDefaultLayoutKey()
-        local preset = addonTable.GetOakRecommendedLayoutPreset and addonTable.GetOakRecommendedLayoutPreset()
-        return (type(preset) == "table" and preset.key) or "native"
+-- A small drawing of the screen out of combat.
+local function DrawScreenPreview(parent, state)
+    local screen = Kit.Panel(parent, 346, 250, "243024", "edge")
+    local pieces = {}
+    local function Piece(point, x, y, width, height, color, key)
+        local piece = CreateFrame("Frame", nil, screen)
+        piece:SetSize(width, height)
+        piece:SetPoint(point, x, y)
+        piece.round = Kit.Shape(piece, "ARTWORK", "Fill", color)
+        piece.square = piece:CreateTexture(nil, "ARTWORK")
+        piece.square:SetColorTexture(Kit.RGB(color))
+        piece.square:SetAllPoints()
+        piece.key = key
+        pieces[#pieces + 1] = piece
     end
-
-    local state = {
-        mode = "fresh",
-        roles = { dps = true, heals = false },
-        profiles = {
-            dps = addonTable.GetOakEllesmereRoleProfileName and addonTable.GetOakEllesmereRoleProfileName("dps") or "OakUI Tank/DPS",
-            heals = addonTable.GetOakEllesmereRoleProfileName and addonTable.GetOakEllesmereRoleProfileName("heals") or "OakUI Healer",
-        },
-        autoAssign = false,
-        layoutKey = GetDefaultLayoutKey(),
-        layoutTouched = false,
-        selection = SelectionPreset("recommended"),
-        chatLayout = true,
-        optionalProfiles = {
-            dbm = true,
-            bigwigs = true,
-            wmarker = true,
-        },
-        visibility = {
-            unitFrames = true,
-            actionBars = not addonTable.IsForever,
-            cdm = true,
-            chat = true,
-            showPlayerInGroup = true,
-            chatLineFade = true,
-            disableChatFade = false,
-        },
-        rounded = { all = true },
-    }
-
-    local function ResetInstallerState(options)
-        options = options or {}
-        state.mode = options.mode or "fresh"
-        state.roles.dps = options.dps == true
-        state.roles.heals = options.heals == true
-        if not state.roles.dps and not state.roles.heals then
-            state.roles.dps = true
+    Piece("TOPRIGHT", -10, -10, 58, 58, "4d6343")
+    Piece("TOPRIGHT", -10, -78, 58, 62, "3a4a35")
+    Piece("BOTTOMRIGHT", -10, 10, 58, 74, "3a4a35")
+    Piece("BOTTOMLEFT", 10, 10, 100, 66, "55694b", "chat")
+    Piece("BOTTOMLEFT", 82, 112, 74, 22, "e8bd55", "unit")
+    Piece("BOTTOM", 0, 82, 112, 22, "a7c47a", "cdm")
+    Piece("BOTTOM", 0, 10, 112, 30, "c9cfbd", "bars")
+    function screen:Refresh()
+        for _, piece in ipairs(pieces) do
+            piece:SetAlpha(piece.key and state.hide[piece.key] and 0.18 or 1)
+            piece.round:SetShown(state.rounded)
+            piece.square:SetShown(not state.rounded)
         end
-        state.profiles.dps = options.dpsProfile or (addonTable.GetOakEllesmereRoleProfileName and addonTable.GetOakEllesmereRoleProfileName("dps") or "OakUI Tank/DPS")
-        state.profiles.heals = options.healsProfile or (addonTable.GetOakEllesmereRoleProfileName and addonTable.GetOakEllesmereRoleProfileName("heals") or "OakUI Healer")
-        state.autoAssign = not addonTable.IsForever and options.autoAssign == true
-        state.layoutKey = options.layoutKey or GetDefaultLayoutKey()
-        state.layoutTouched = options.layoutKey ~= nil
-        state.selection = SelectionPreset(options.selectionMode or "recommended")
-        state.chatLayout = options.chatLayout ~= false
-        state.optionalProfiles = {
-            dbm = OptionalProfileEnabled(options, "dbm"),
-            bigwigs = OptionalProfileEnabled(options, "bigwigs"),
-            wmarker = OptionalProfileEnabled(options, "wmarker"),
-        }
-        state.visibility = {
-            unitFrames = true,
-            actionBars = not addonTable.IsForever,
-            cdm = true,
-            chat = true,
-            showPlayerInGroup = true,
-            chatLineFade = true,
-            disableChatFade = false,
-        }
-        state.rounded = { all = true }
     end
+    return screen
+end
 
-    local title = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", 15, -16)
-    title:SetJustifyH("LEFT")
-    title:SetText(cWrap .. "Main Installer|r")
-    local importLayoutBtn = MakeFlatButton(parentFrame, "Import Layout", 124, 24)
-    importLayoutBtn:SetPoint("TOPRIGHT", parentFrame, "TOPRIGHT", -15, -10)
-    importLayoutBtn:SetScript("OnClick", function()
-        addonTable.ImportOakEditModeLayout(true)
+local function BuildLookStep(step, state)
+    local preview = DrawScreenPreview(step, state)
+    preview:SetPoint("TOPRIGHT", 0, -50)
+    local caption = Kit.Text(step, 13, "soft", "Your screen out of combat with no target. Faint pieces appear when you need them.", 346)
+    caption:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -10)
+
+    local y = 46
+    local function AddRow(title, desc, get, set)
+        local row = Kit.Toggle(step, 340, title, desc, get, function(on)
+            set(on)
+            preview:Refresh()
+        end)
+        row:SetPoint("TOPLEFT", 0, -y)
+        y = y + row:GetHeight()
+    end
+    for _, look in ipairs(LOOKS) do
+        AddRow(look.title, look.desc, function() return state.hide[look.key] end, function(on) state.hide[look.key] = on end)
+    end
+    AddRow("Rounded corners", "On frames, bars and meters", function() return state.rounded end, function(on) state.rounded = on end)
+    AddRow("Auto add spells to action bars", "WoW puts new spells on your bars as you learn them",
+        function() return state.autoAddSpells end, function(on) state.autoAddSpells = on end)
+    local note = Kit.Text(step, 13, "muted", "You can change all of this later under Tweaks.", 346)
+    note:SetPoint("TOPLEFT", caption, "BOTTOMLEFT", 0, -14)
+
+    function step:Refresh() preview:Refresh() end
+end
+
+local function BuildChatStep(step, state)
+    local intro = Kit.Text(step, 15, "soft", "These pictures show the bottom left of your screen.", WIDTH)
+    intro:SetPoint("TOPLEFT", 0, -42)
+    local note = Kit.Notice(step, WIDTH)
+    note:SetPoint("TOPLEFT", 0, -374)
+    local chat
+    local function ShowNote()
+        note:SetMessage(state.chatMode ~= "default" and "This replaces the chat windows this character has now, including any you made yourself." or nil)
+    end
+    chat = Kit.ChatChoice(step, function() return state.chatMode end, function(mode)
+        state.chatMode = mode
+        ShowNote()
     end)
+    chat:SetPoint("TOPLEFT", 0, -76)
+    function step:Refresh()
+        chat:Refresh()
+        ShowNote()
+    end
+end
 
-    local desc = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    desc:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-    desc:SetPoint("TOPRIGHT", parentFrame, "TOPRIGHT", -15, 0)
-    desc:SetJustifyH("LEFT")
-    desc:SetText("Guided fresh install or selective update with profile, visibility, and rounded-border choices.")
+local function BuildUpdateStep(step, state)
+    local intro = Kit.Text(step, 15, "soft", "", WIDTH)
+    intro:SetPoint("TOPLEFT", 0, -42)
+    local notice = Kit.Notice(step, WIDTH)
+    notice:SetPoint("TOPLEFT", 0, -462)
+    local list
+    local update, problem
+    local function Changed()
+        local count, lost = list:CountPicked()
+        notice:SetMessage(problem or lost > 0 and "This replaces your own version of " .. lost .. " ticked row" .. (lost == 1 and "." or "s.") or nil)
+        step.onChange(count, GetNewRole(state) ~= nil)
+    end
+    list = addonTable.CreateOakUpdateList(step, 350, Changed)
+    list.scroll:SetPoint("TOPLEFT", 0, -98)
 
-    local stepLabel = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    stepLabel:SetPoint("TOPLEFT", desc, "BOTTOMLEFT", 0, -12)
-    stepLabel:SetTextColor(0.62, 0.62, 0.62)
+    -- Returns whether the list is ready to be used.
+    function step:Refresh(message)
+        local err
+        update, err = nil, GetInstallProblem(state)
+        problem = message or err
+        local text, isCurrent = "", false
+        if not err then
+            update, problem = addonTable.GetOakInstallUpdate(GetUpdateTargets(state))
+            problem = message or problem
+        end
+        if update then
+            text, isCurrent = addonTable.DescribeOakInstallUpdate(update, step:GetParent())
+            if not update.matching then
+                for _, row in ipairs(GetSetupRows(state)) do update.rows[#update.rows + 1] = row end
+            end
+            local newRole = GetNewRole(state)
+            if state.practice then
+                text = "Practice copy, so the other setup is listed but not changed. " .. text
+            elseif newRole then
+                text = state.names[newRole] .. " is new and gets installed. " .. text
+            end
+        end
+        step.heading:SetText(isCurrent and not GetNewRole(state) and "You're up to date" or TITLES.Update)
+        intro:SetText(text)
+        list:SetRows(update)
+        Changed()
+        return update ~= nil and not update.matching
+    end
 
-    local content = CreateFrame("Frame", nil, parentFrame)
-    content:SetPoint("TOPLEFT", stepLabel, "BOTTOMLEFT", 0, -10)
-    content:SetPoint("BOTTOMRIGHT", parentFrame, "BOTTOMRIGHT", -15, 50)
+    function step:GetPicked()
+        local picked = {}
+        for _, row in ipairs(list.rows) do
+            if list.picked[row] then picked[row] = true end
+        end
+        return picked
+    end
+end
 
-    local preview = CreateFrame("Frame", nil, content, "BackdropTemplate")
-    preview:SetSize(160, 104)
-    preview:SetPoint("TOPRIGHT", content, "TOPRIGHT", -4, -2)
-    preview:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-    preview:SetBackdropColor(0.08, 0.08, 0.1, 1)
-    preview:SetBackdropBorderColor(0.28, 0.28, 0.32, 1)
-    preview.texture = preview:CreateTexture(nil, "ARTWORK")
-    preview.texture:SetPoint("TOPLEFT", preview, "TOPLEFT", 6, -6)
-    preview.texture:SetPoint("BOTTOMRIGHT", preview, "BOTTOMRIGHT", -6, 24)
-    preview.texture:SetTexCoord(0, 1, 0, 1)
-    preview.caption = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    preview.caption:SetPoint("BOTTOMLEFT", preview, "BOTTOMLEFT", 6, 6)
-    preview.caption:SetPoint("BOTTOMRIGHT", preview, "BOTTOMRIGHT", -6, 6)
-    preview.caption:SetJustifyH("CENTER")
-    preview.caption:SetTextColor(0.62, 0.62, 0.62)
+local function BuildReviewStep(step, state)
+    local names = { "Profile", "Screen", "Hidden until needed", "Corners", "Chat" }
+    local rows = {}
+    for index, name in ipairs(names) do
+        rows[index] = Kit.Info(step, WIDTH, name)
+        rows[index]:SetPoint("TOPLEFT", 0, -40 - (index - 1) * 42)
+    end
+    local y = 40 + #names * 42
+    for _, profile in ipairs(OPTIONAL_PROFILES) do
+        if addonTable.IsOakOptionalProfileReady(profile.key) then
+            local row = Kit.Toggle(step, WIDTH, profile.name .. " profile", "Also sets up " .. profile.name .. " to match OakUI.",
+                function() return state.optional[profile.key] end, function(on) state.optional[profile.key] = on end)
+            row:SetPoint("TOPLEFT", 0, -y)
+            y = y + row:GetHeight()
+        end
+    end
+    local notice = Kit.Notice(step, WIDTH)
+    notice:SetPoint("TOPLEFT", 0, -y - 14)
+    local choose = Kit.Button(step, "Choose what to update instead", false, function() step.onChooseUpdate() end, 38)
+    choose:SetPoint("TOPLEFT", notice, "BOTTOMLEFT", 0, -10)
 
-    local pages = {}
-    local currentStep = 1
-    local stepOrder = { "mode", "layout", "profiles", "addons", "selective", "visibility", "rounded", "review" }
-    local previewVisible = true
+    function step:Refresh(problem)
+        local preset = addonTable.GetOakLayoutPresetByKey(state.layoutKey)
+        local hidden = {}
+        for _, look in ipairs(LOOKS) do
+            if state.hide[look.key] then hidden[#hidden + 1] = (look.title:gsub("^Hide ", "")) end
+        end
+        local hiddenText = #hidden > 0 and table.concat(hidden, ", ") or "nothing"
+        rows[1].value:SetText(DescribeRoles(state)
+            .. (state.followTalents and state.roles.dps and state.roles.heals and ", switching with your talents" or ""))
+        rows[2].value:SetText(preset.label .. ", " .. preset.width .. "x" .. preset.height)
+        rows[3].value:SetText(hiddenText:sub(1, 1):upper() .. hiddenText:sub(2))
+        rows[4].value:SetText(state.rounded and "Rounded" or "Square")
+        rows[5].value:SetText(Kit.ChatChoiceName(state.chatMode))
 
-    local function AnchorPage(page)
-        if not page then return end
-        page:ClearAllPoints()
-        page:SetPoint("TOPLEFT", content, "TOPLEFT", 0, 0)
-        if previewVisible then
-            page:SetPoint("TOPRIGHT", preview, "TOPLEFT", -12, 0)
-            page:SetPoint("BOTTOMLEFT", content, "BOTTOMLEFT", 0, 0)
+        problem = problem or GetInstallProblem(state)
+        local replaced = GetProfilesToReplace(state)
+        choose:SetShown(not problem and IsUpdate(state))
+        if problem then
+            notice:SetMessage(problem)
+        elseif #replaced > 0 then
+            notice:SetMessage("You already have " .. table.concat(replaced, " and ")
+                .. ". Installing replaces it, including changes you made. To keep it, go back to Role and type a new name.")
         else
-            page:SetPoint("BOTTOMRIGHT", content, "BOTTOMRIGHT", -4, 0)
+            notice:SetMessage(nil)
         end
+        return #replaced > 0
     end
+end
 
-    local function LayoutContent(width)
-        previewVisible = (width or content:GetWidth() or 0) >= 560
-        preview:SetShown(previewVisible)
-        for _, page in pairs(pages) do
-            AnchorPage(page)
-        end
+local BUILDERS = { Role = BuildRoleStep, Screen = BuildScreenStep, Look = BuildLookStep, Chat = BuildChatStep, Review = BuildReviewStep, Update = BuildUpdateStep }
+
+StaticPopupDialogs["OAKUI_REPLACE"] = {
+    text = "Replace %s?\n\nEverything you changed there is lost.",
+    button1 = "Replace",
+    button2 = "Cancel",
+    OnAccept = function(_, install) install() end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    showAlert = true,
+    preferredIndex = 3,
+}
+
+Kit.Page("install", function(page)
+    local state = NewState()
+    local steps, bars, current = {}, {}, 1
+    local flow = INSTALL_STEPS
+
+    for index = 1, #INSTALL_STEPS do
+        local bar = page:CreateTexture(nil, "ARTWORK")
+        local label = Kit.Text(page, 13, "muted", "")
+        label:SetPoint("TOPLEFT", bar, "BOTTOMLEFT", 0, -6)
+        bars[index] = { bar = bar, label = label }
     end
-    content:SetScript("OnSizeChanged", function(self, width)
-        LayoutContent(width)
-    end)
-
-    local function SetPreview(key, label)
-        local path = "Interface\\AddOns\\OakUI_Installer\\Media\\InstallerPreviews\\" .. tostring(key or "default")
-        local ok = preview.texture:SetTexture(path)
-        preview.texture:SetShown(ok == true)
-        preview.caption:SetText(label or "")
-    end
-
-    local function ClearPage(page)
-        for _, child in ipairs({ page:GetChildren() }) do
-            child:Hide()
-            child:SetParent(nil)
-        end
-        for _, region in ipairs({ page:GetRegions() }) do
-            region:Hide()
-        end
-    end
-
-    local function MakePage(key)
-        local page = CreateFrame("Frame", nil, content)
-        AnchorPage(page)
-        page:Hide()
-        pages[key] = page
-        return page
-    end
-
-    local function MakeCheckbox(parent, label, description, getter, setter, y, indent, previewKey)
-        local row = CreateFrame("Button", nil, parent)
-        row:SetHeight(description and 34 or 24)
-        row:SetPoint("TOPLEFT", parent, "TOPLEFT", indent or 0, y)
-        row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, y)
-
-        local box = row:CreateTexture(nil, "BACKGROUND")
-        box:SetSize(18, 18)
-        box:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -2)
-        box:SetColorTexture(0.3, 0.32, 0.38, 1)
-        local inner = row:CreateTexture(nil, "ARTWORK")
-        inner:SetPoint("TOPLEFT", box, "TOPLEFT", 2, -2)
-        inner:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -2, 2)
-
-        local text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        text:SetPoint("TOPLEFT", box, "TOPRIGHT", 8, 1)
-        text:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 1)
-        text:SetJustifyH("LEFT")
-        text:SetText(label)
-
-        local note
-        if description and description ~= "" then
-            note = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            note:SetPoint("TOPLEFT", text, "BOTTOMLEFT", 0, -1)
-            note:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -1)
-            note:SetJustifyH("LEFT")
-            note:SetTextColor(0.62, 0.62, 0.62)
-            note:SetText(description)
-        end
-
-        local function Update()
-            if getter() then
-                inner:SetColorTexture(r, g, b, 1)
-            else
-                inner:SetColorTexture(0.137, 0.141, 0.172, 1)
+    local function ShowBars()
+        local width = (WIDTH - 90 - 8 * (#flow - 1)) / #flow
+        for index, entry in ipairs(bars) do
+            local name = flow[index]
+            entry.bar:SetShown(name ~= nil)
+            entry.label:SetShown(name ~= nil)
+            if name then
+                entry.bar:SetSize(width, 4)
+                entry.bar:SetPoint("TOPLEFT", 44 + (index - 1) * (width + 8), -28)
+                entry.bar:SetColorTexture(Kit.RGB(index <= current and "gold" or "line"))
+                entry.label:SetText(name)
+                entry.label:SetTextColor(Kit.RGB(index == current and "goldText" or "muted"))
             end
         end
-        row.UpdateState = Update
-        row:SetScript("OnClick", function()
-            setter(not getter())
-            Update()
-        end)
-        row:SetScript("OnEnter", function()
-            if previewKey then SetPreview(previewKey, label) end
-        end)
-        Update()
-        return row
     end
 
-    local function MakeChoice(parent, label, description, key, value, y, height)
-        local row = CreateFrame("Button", nil, parent, "BackdropTemplate")
-        row:SetHeight(height or 64)
-        row:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, y)
-        row:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, y)
-        row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-        row:SetBackdropBorderColor(0.25, 0.25, 0.28, 1)
+    local back, next, startOver
+    local done = CreateFrame("Frame", nil, page)
+    done:SetPoint("TOPLEFT", 44, -130)
+    done:SetSize(WIDTH, 300)
+    done:Hide()
+    Kit.Heading(done, 38, "One reload and you're done"):SetPoint("TOPLEFT")
+    local doneText = Kit.Text(done, 17, "soft", "", 560)
+    doneText:SetPoint("TOPLEFT", 0, -54)
+    local doneMessage
+    local reload = Kit.Button(done, "Reload UI", true, function() addonTable.ShowReloadPrompt(doneMessage) end, 52)
+    reload:SetPoint("TOPLEFT", doneText, "BOTTOMLEFT", 0, -28)
 
-        local head = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        head:SetPoint("TOPLEFT", row, "TOPLEFT", 10, -6)
-        head:SetText(label)
-        local body = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -3)
-        body:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -10, 6)
-        body:SetJustifyH("LEFT")
-        body:SetJustifyV("TOP")
-        if body.SetMaxLines then body:SetMaxLines(3) end
-        body:SetTextColor(0.72, 0.72, 0.72)
-        body:SetText(description)
-
-        local function Update()
-            local selected = state[key] == value
-            row:SetBackdropColor(selected and r or 0.1, selected and g or 0.1, selected and b or 0.12, selected and 0.22 or 1)
-            head:SetTextColor(selected and r or 1, selected and g or 1, selected and b or 1)
-        end
-        row:SetScript("OnClick", function()
-            state[key] = value
-            for _, sibling in ipairs(parent._choices or {}) do sibling.Update() end
-        end)
-        row:SetScript("OnEnter", function() SetPreview(value, label) end)
-        parent._choices = parent._choices or {}
-        parent._choices[#parent._choices + 1] = row
-        row.Update = Update
-        Update()
-        return row
-    end
-
-    local function MakeLayoutChoice(parent, preset, x, y)
-        local row = CreateFrame("Button", nil, parent, "BackdropTemplate")
-        row:SetSize(206, 52)
-        row:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-        row:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-        row:SetBackdropBorderColor(0.25, 0.25, 0.28, 1)
-
-        local head = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        head:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -5)
-        head:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -5)
-        head:SetJustifyH("LEFT")
-        if head.SetWordWrap then head:SetWordWrap(false) end
-        if head.SetMaxLines then head:SetMaxLines(1) end
-        head:SetText(preset.label)
-
-        local body = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        body:SetPoint("TOPLEFT", head, "BOTTOMLEFT", 0, -2)
-        body:SetPoint("TOPRIGHT", row, "TOPRIGHT", -8, -2)
-        body:SetJustifyH("LEFT")
-        if body.SetWordWrap then body:SetWordWrap(false) end
-        if body.SetMaxLines then body:SetMaxLines(1) end
-        body:SetTextColor(0.72, 0.72, 0.72)
-        body:SetText(preset.desc)
-
-        local function Update()
-            local selected = state.layoutKey == preset.key
-            row:SetBackdropColor(selected and r or 0.1, selected and g or 0.1, selected and b or 0.12, selected and 0.22 or 1)
-            head:SetTextColor(selected and r or 1, selected and g or 1, selected and b or 1)
-        end
-        row:SetScript("OnClick", function()
-            state.layoutKey = preset.key
-            state.layoutTouched = true
-            for _, sibling in ipairs(parent._layoutChoices or {}) do sibling.Update() end
-        end)
-        row:SetScript("OnEnter", function() SetPreview("layout", "Layout Preset") end)
-        parent._layoutChoices = parent._layoutChoices or {}
-        parent._layoutChoices[#parent._layoutChoices + 1] = row
-        row.Update = Update
-        Update()
-        return row
-    end
-
-    local function BuildModePage()
-        local page = MakePage("mode")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Install Type|r")
-        local copy = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        copy:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -6)
-        copy:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -6)
-        copy:SetJustifyH("LEFT")
-        copy:SetText("Fresh install applies OakUI exactly as shipped. Selective update lets existing users refresh only chosen EUI sections.")
-        MakeChoice(page, "Fresh Install", "Import complete OakUI EUI data, visibility, chat layout, rounded borders, and the optional addon profiles you choose.", "mode", "fresh", -66, 64)
-        MakeChoice(page, "Selective Update", "Use when updating OakUI. To preserve personal customizations, import only modules or sections you have not personalized.", "mode", "selective", -138, 76)
-        return page
-    end
-
-    local function BuildLayoutPage()
-        local page = MakePage("layout")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Layout Preset|r")
-
-        local copy = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        copy:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -6)
-        copy:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -6)
-        copy:SetJustifyH("LEFT")
-        copy:SetText("Sets EUI's UI scale preset while preserving imported EUI anchors. Element sizes are not scaled.")
-
-        local recommendedLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        recommendedLabel:SetPoint("TOPLEFT", copy, "BOTTOMLEFT", 0, -14)
-
-        local alternateLabel = page:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        alternateLabel:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -142)
-        alternateLabel:SetText(cWrap .. "Alternate Resolutions|r")
-
-        page.RefreshLayoutChoices = function()
-            for _, btn in ipairs(page._layoutChoices or {}) do
-                btn:Hide()
-                btn:SetParent(nil)
+    local ShowStep
+    local function GetStep(name)
+        if not steps[name] then
+            local step = CreateFrame("Frame", nil, page)
+            step:SetPoint("TOPLEFT", 44, -76)
+            step:SetSize(WIDTH, 500)
+            step.heading = Kit.Heading(step, 30, TITLES[name])
+            step.heading:SetPoint("TOPLEFT")
+            step.onChange = function(count, hasNew)
+                next:SetLabel(hasNew and (count > 0 and "Install and update " .. count or "Install") or count > 0 and "Update " .. count .. " selected" or "Nothing selected")
+                next:SetUsable(count > 0 or hasNew)
             end
-            page._layoutChoices = {}
-
-            local recommendedGroup, alternatives, detected, recommended
-            if addonTable.GetOakLayoutPresetGroups then
-                recommendedGroup, alternatives, detected, recommended = addonTable.GetOakLayoutPresetGroups()
+            step.onChooseUpdate = function()
+                state.startOver = false
+                ShowStep(2)
             end
-            if not recommendedGroup or #recommendedGroup == 0 then
-                local presets = addonTable.GetOakLayoutPresets and addonTable.GetOakLayoutPresets() or {}
-                recommended = presets[1]
-                recommendedGroup = recommended and { recommended } or {}
-                alternatives = {}
-                for index = 2, #presets do alternatives[#alternatives + 1] = presets[index] end
-            end
-
-            if recommended and not state.layoutTouched then
-                state.layoutKey = recommended.key
-            end
-
-            local detectedLabel = "Your Resolution"
-            if type(detected) == "table" and detected.width and detected.height then
-                detectedLabel = detectedLabel .. " (" .. detected.width .. "x" .. detected.height .. ")"
-            end
-            recommendedLabel:SetText(cWrap .. detectedLabel .. "|r")
-
-            for index, preset in ipairs(recommendedGroup or {}) do
-                local col = (index - 1) % 2
-                local row = math.floor((index - 1) / 2)
-                MakeLayoutChoice(page, preset, col * 216, -78 - (row * 56))
-            end
-
-            local recommendedRows = math.max(1, math.ceil(#(recommendedGroup or {}) / 2))
-            local alternateY = -86 - (recommendedRows * 56)
-            alternateLabel:ClearAllPoints()
-            alternateLabel:SetPoint("TOPLEFT", page, "TOPLEFT", 0, alternateY)
-
-            for index, preset in ipairs(alternatives or {}) do
-                local col = (index - 1) % 2
-                local row = math.floor((index - 1) / 2)
-                MakeLayoutChoice(page, preset, col * 216, alternateY - 26 - (row * 56))
-            end
+            BUILDERS[name](step, state)
+            steps[name] = step
         end
-        page.RefreshLayoutChoices()
-        return page
+        return steps[name]
     end
 
-    local function BuildProfilesPage()
-        local page = MakePage("profiles")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Profiles|r")
-
-        local dpsBox = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
-        dpsBox:SetSize(190, 22)
-        dpsBox:SetPoint("TOPLEFT", page, "TOPLEFT", 185, -42)
-        dpsBox:SetAutoFocus(false)
-        dpsBox:SetText(state.profiles.dps)
-        dpsBox:SetScript("OnTextChanged", function(self) state.profiles.dps = TrimText(self:GetText()) end)
-        local healsBox = CreateFrame("EditBox", nil, page, "InputBoxTemplate")
-        healsBox:SetSize(190, 22)
-        healsBox:SetPoint("TOPLEFT", page, "TOPLEFT", 185, -88)
-        healsBox:SetAutoFocus(false)
-        healsBox:SetText(state.profiles.heals)
-        healsBox:SetScript("OnTextChanged", function(self) state.profiles.heals = TrimText(self:GetText()) end)
-
-        local roleRows = {}
-        local function UpdateRoleRows()
-            for _, row in ipairs(roleRows) do
-                if row.UpdateState then row:UpdateState() end
-            end
+    function ShowStep(index, problem)
+        if index == 1 then state.startOver = false end
+        flow = index > 1 and not state.startOver and IsUpdate(state) and UPDATE_STEPS or INSTALL_STEPS
+        -- The steps ahead depend on what is picked on the first one.
+        if index == 1 and IsUpdate(state) then flow = UPDATE_STEPS end
+        current = math.min(index, #flow)
+        ShowBars()
+        local step = GetStep(flow[current])
+        for _, other in pairs(steps) do other:SetShown(other == step) end
+        done:Hide()
+        back:Show()
+        next:Show()
+        next:SetUsable(true)
+        startOver:Hide()
+        if flow[current] == "Update" then
+            local isReady = step:Refresh(problem)
+            startOver:SetShown(not state.practice)
+            if not isReady then next:SetUsable(false) end
+            return
         end
-        roleRows[1] = MakeCheckbox(page, "Tank/DPS Profile", "Import this profile.", function() return state.roles.dps end, function(v)
-            state.roles.dps = v == true
-            if not state.roles.dps and not state.roles.heals then state.roles.heals = true end
-            UpdateRoleRows()
-        end, -42, 0, "profiles-dps")
-        roleRows[2] = MakeCheckbox(page, "Healer Profile", "Import this profile.", function() return state.roles.heals end, function(v)
-            state.roles.heals = v == true
-            if not state.roles.dps and not state.roles.heals then state.roles.dps = true end
-            UpdateRoleRows()
-        end, -88, 0, "profiles-healer")
-        if not addonTable.IsForever then
-        MakeCheckbox(page, "Assign Profiles To Specs", "Use EUI's existing spec profile assignment so healer specs use the Healer profile and other specs use Tank/DPS.", function() return state.autoAssign end, function(v) state.autoAssign = v end, -140, 0, "profiles-auto")
-        end
-        return page
+        local replaces = step:Refresh(problem)
+        next:SetLabel(current < #flow and "Next" or replaces and "Replace and install" or "Install")
     end
 
-    local function BuildAddonsPage()
-        local page = MakePage("addons")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Addon Profiles|r")
-
-        local copy = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        copy:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -8)
-        copy:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -8)
-        copy:SetJustifyH("LEFT")
-        copy:SetText(addonTable.GetOakBlizziRecommendation() or "Choose which optional third-party addon profiles OakUI should install. Uncheck anything you have customized and want to keep.")
-
-        local y = -64
-        if IsOptionalProfileReady("dbm") then
-            MakeCheckbox(page, "Install DBM Profile", "Imports OakUI's DBM profile and positions DBM Large bars above the target frame.", function() return state.optionalProfiles.dbm end, function(v) state.optionalProfiles.dbm = v end, y, 0, "addons")
-            y = y - 48
-        else
-            state.optionalProfiles.dbm = false
-        end
-        if IsOptionalProfileReady("bigwigs") then
-            MakeCheckbox(page, "Install BigWigs Profile", "Imports OakUI's BigWigs profile and timeline settings.", function() return state.optionalProfiles.bigwigs end, function(v) state.optionalProfiles.bigwigs = v end, y, 0, "addons")
-            y = y - 48
-        else
-            state.optionalProfiles.bigwigs = false
-        end
-        if IsOptionalProfileReady("wmarker") then
-            MakeCheckbox(page, "Install wMarker Profile", "Imports OakUI's raid marker, ready check, and countdown layout into wMarker.", function() return state.optionalProfiles.wmarker end, function(v) state.optionalProfiles.wmarker = v end, y, 0, "addons")
-            y = y - 48
-        else
-            state.optionalProfiles.wmarker = false
-        end
-        if y == -64 then
-            local none = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            none:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -66)
-            none:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -66)
-            none:SetJustifyH("LEFT")
-            none:SetTextColor(0.72, 0.72, 0.72)
-            none:SetText(addonTable.IsForever and "Forever uses EllesmereUI only. Full installs include the complete Forever EUI profile and OakUI Edit Mode layout." or "No supported optional addon profiles are available. Install and enable DBM, BigWigs, or wMarker to import those profiles.")
-        end
-        return page
+    local function Finish(text, message)
+        doneMessage = message
+        for _, step in pairs(steps) do step:Hide() end
+        back:Hide()
+        next:Hide()
+        startOver:Hide()
+        doneText:SetText(text)
+        done:Show()
+        C_Timer.After(1.5, function() addonTable.ShowReloadPrompt(message) end)
     end
 
-    local function BuildSelectivePage()
-        local page = MakePage("selective")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Selective Import|r")
-
-        local selectAll = MakeFlatButton(page, "Select All", 92, 22)
-        selectAll:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -28)
-        local recommended = MakeFlatButton(page, "Recommended", 112, 22)
-        recommended:SetPoint("LEFT", selectAll, "RIGHT", 8, 0)
-        local clear = MakeFlatButton(page, "Clear", 76, 22)
-        clear:SetPoint("LEFT", recommended, "RIGHT", 8, 0)
-
-        local scroll = CreateFrame("ScrollFrame", "OakUI_GuidedSelectiveScroll", page, "UIPanelScrollFrameTemplate")
-        local child = CreateFrame("Frame", nil, scroll)
-        scroll:SetScrollChild(child)
-        scroll:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -58)
-        scroll:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", -18, 0)
-        child:SetWidth(380)
-        SkinScrollbar(scroll)
-        scroll:SetScript("OnSizeChanged", function(self, width) child:SetWidth(width) end)
-
-        local rows = {}
-        local function RefreshRows()
-            for id, row in pairs(rows) do
-                if row.Update then row.Update() end
-            end
-        end
-        local function AddNode(node, depth, y)
-            if node.header then
-                local header = child:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                header:SetPoint("TOPLEFT", child, "TOPLEFT", 0, y)
-                header:SetText(cWrap .. (node.label or node.id) .. "|r")
-                y = y - 22
-            else
-                local row = MakeCheckbox(child, node.label or node.id, node.description, function()
-                    return state.selection[node.id] == true
-                end, function(value)
-                    state.selection[node.id] = value or nil
-                end, y, depth * 16, "selective")
-                rows[node.id] = row
-                y = y - row:GetHeight() - 3
-            end
-            for _, childNode in ipairs(node.children or {}) do
-                y = AddNode(childNode, depth + 1, y)
-            end
-            return y
-        end
-
-        local y = -2
-        for _, node in ipairs(addonTable.EllesmereSelectiveTree or {}) do
-            y = AddNode(node, 0, y)
-        end
-        child:SetHeight(math.abs(y) + 10)
-
-        selectAll:SetScript("OnClick", function() state.selection = SelectionPreset("all"); RefreshRows() end)
-        recommended:SetScript("OnClick", function() state.selection = SelectionPreset("recommended"); RefreshRows() end)
-        clear:SetScript("OnClick", function() state.selection = {}; RefreshRows() end)
-        return page
-    end
-
-    local function BuildVisibilityPage()
-        local page = MakePage("visibility")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Visibility|r")
-        MakeCheckbox(page, "Chat Window Layout", "Reapply OakUI's saved chat window positions and tabs.", function() return state.chatLayout end, function(v) state.chatLayout = v end, -38, 0, "visibility-chatlayout")
-        MakeCheckbox(page, "Hide Chat", "Hide the chat background and use OakUI's chat fade choice.", function() return state.visibility.chat end, function(v) state.visibility.chat = v end, -78, 0, "visibility-chat")
-        local groupRow, cdmRow, actionBarsRow, chatLineFadeRow, disableChatFadeRow
-        local RefreshUnitFrameOptions
-        MakeCheckbox(page, "Hide Unit Frames", "Hide Player/Pet without a target. Use Smart Player in Visibility/Tweaks for EUI's native Player health reveal; disabling this sets their EUI Visibility to Always.", function() return state.visibility.unitFrames end, function(v)
-            state.visibility.unitFrames = v
-            if not v then state.visibility.showPlayerInGroup = false end
-            RefreshUnitFrameOptions()
-        end, -118, 0, "visibility-unitframes")
-        groupRow = MakeCheckbox(page, "Show Player In Group", "Show the hidden Player frame while in a party or raid.", function() return state.visibility.showPlayerInGroup end, function(v) state.visibility.showPlayerInGroup = v end, -158, 0, "visibility-playergroup")
-        cdmRow = MakeCheckbox(page, "Hide Cooldown Manager", addonTable.IsForever
-            and "Hide EUI resource bars without a target."
-            or "Hide EUI CDM and resource bars without a target.", function() return state.visibility.cdm end, function(v) state.visibility.cdm = v end, -198, 0, "visibility-cdm")
-        actionBarsRow = MakeCheckbox(page, "Hide Action Bars", addonTable.IsForever
-            and "Use mouseover visibility for enabled EUI action bars."
-            or "Use mouseover visibility for EUI action bars.", function() return state.visibility.actionBars end, function(v) state.visibility.actionBars = v end, -238, 0, "visibility-actionbars")
-        chatLineFadeRow = MakeCheckbox(page, "Chat Line Fade", "Use Blizzard per-line fading instead of EUI full-text idle fade.", function() return state.visibility.chatLineFade and not state.visibility.disableChatFade end, function(v) state.visibility.chatLineFade = v; if v then state.visibility.disableChatFade = false end end, -288, 0, "visibility-chatfade")
-        disableChatFadeRow = MakeCheckbox(page, "Disable Chat Fade", "Set EUI Idle Fade Strength to 0 and keep chat visible.", function() return state.visibility.disableChatFade end, function(v) state.visibility.disableChatFade = v; if v then state.visibility.chatLineFade = false end end, -328, 0, "visibility-chatvisible")
-
-        local function SetRowY(row, y)
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", page, "TOPLEFT", 0, y)
-            row:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, y)
-        end
-        RefreshUnitFrameOptions = function()
-            local y = -158
-            groupRow:SetShown(state.visibility.unitFrames == true)
-            if state.visibility.unitFrames then
-                SetRowY(groupRow, y)
-                y = y - 40
-            end
-            SetRowY(cdmRow, y)
-            SetRowY(actionBarsRow, y - 40)
-            SetRowY(chatLineFadeRow, y - 90)
-            SetRowY(disableChatFadeRow, y - 130)
-        end
-        page.RefreshUnitFrameOptions = RefreshUnitFrameOptions
-        RefreshUnitFrameOptions()
-        return page
-    end
-
-    local function BuildRoundedPage()
-        local page = MakePage("rounded")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Rounded Borders|r")
-        MakeCheckbox(page, "OakUI Rounded Borders", "Apply OakUI's rounded border renderer to supported EUI frames, bars, Dragon Riding bars, nameplates, boss mods, damage meters, and EUI Interrupt Tracker bars.", function() return state.rounded.all end, function(v) state.rounded.all = v end, -42, 0, "rounded")
-        return page
-    end
-
-    local reviewText
-    local function BuildReviewPage()
-        local page = MakePage("review")
-        local heading = page:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        heading:SetPoint("TOPLEFT", page, "TOPLEFT", 0, -2)
-        heading:SetText(cWrap .. "Review|r")
-        reviewText = page:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        reviewText:SetPoint("TOPLEFT", heading, "BOTTOMLEFT", 0, -10)
-        reviewText:SetPoint("TOPRIGHT", page, "TOPRIGHT", 0, -10)
-        reviewText:SetJustifyH("LEFT")
-        reviewText:SetJustifyV("TOP")
-        return page
-    end
-
-    BuildModePage()
-    BuildLayoutPage()
-    BuildProfilesPage()
-    BuildAddonsPage()
-    BuildSelectivePage()
-    BuildVisibilityPage()
-    BuildRoundedPage()
-    BuildReviewPage()
-
-    local backBtn = MakeFlatButton(parentFrame, "Back", 92, 28)
-    backBtn:SetPoint("BOTTOMLEFT", parentFrame, "BOTTOMLEFT", 15, 12)
-    local nextBtn = MakeFlatButton(parentFrame, "Next", 112, 28)
-    nextBtn:SetPoint("BOTTOMRIGHT", parentFrame, "BOTTOMRIGHT", -15, 12)
-    nextBtn.Text:SetTextColor(r, g, b)
-
-    local function StepKey()
-        return stepOrder[currentStep]
-    end
-
-    local function GetRoleSummary()
-        if state.roles.dps and state.roles.heals then return state.profiles.dps .. " and " .. state.profiles.heals end
-        if state.roles.heals then return state.profiles.heals end
-        return state.profiles.dps
-    end
-
-    local function UpdateReview()
-        if not reviewText then return end
-        local mode = state.mode == "fresh" and "Fresh Install" or "Selective Update"
-        local sections = state.mode == "fresh" and "All EUI sections" or "Selected EUI sections"
-        local auto = state.autoAssign and state.roles.dps and state.roles.heals and "Enabled" or "Skipped"
-        local layoutPreset = addonTable.GetOakLayoutPresets and addonTable.GetOakLayoutPresets()
-        local layoutLabel = "OakUI Native"
-        for _, preset in ipairs(layoutPreset or {}) do
-            if preset.key == state.layoutKey then
-                layoutLabel = preset.label
-                break
-            end
-        end
-        local function HiddenShown(value)
-            return value and "Hidden" or "Shown"
-        end
-        local playerInGroupSummary = state.visibility.unitFrames
-            and ", Player In Group " .. (state.visibility.showPlayerInGroup and "Enabled" or "Disabled")
-            or ""
-        reviewText:SetText(
-            cWrap .. "Install Type:|r " .. mode .. "\n" ..
-            cWrap .. "Layout Preset:|r " .. layoutLabel .. "\n" ..
-            cWrap .. "Profiles:|r " .. GetRoleSummary() .. "\n" ..
-            cWrap .. "Import Scope:|r " .. sections .. "\n" ..
-            cWrap .. "EUI Spec Assignment:|r " .. auto .. "\n\n" ..
-            (addonTable.IsForever and "Forever: complete EUI profile and OakUI Edit Mode layout; custom selections apply.\n" or (cWrap .. "Addon Profiles:|r DBM " .. (state.optionalProfiles.dbm and "Install" or "Skip") ..
-            ", BigWigs " .. (state.optionalProfiles.bigwigs and "Install" or "Skip") ..
-            ", wMarker " .. (state.optionalProfiles.wmarker and "Install" or "Skip") .. "\n")) ..
-            cWrap .. "Chat Layout:|r " .. (state.chatLayout and "Apply" or "Skip") .. "\n" ..
-            cWrap .. "Visibility:|r Chat " .. HiddenShown(state.visibility.chat) ..
-            ", Unit Frames " .. HiddenShown(state.visibility.unitFrames) ..
-            playerInGroupSummary ..
-            ", Cooldown Manager " .. HiddenShown(state.visibility.cdm) ..
-            ", Action Bars " .. HiddenShown(state.visibility.actionBars) .. "\n" ..
-            cWrap .. "Rounded Borders:|r " .. (state.rounded.all and "On" or "Off") .. "\n\n" ..
-            "Click Install to apply these choices. OakUI will prompt you to reload when it finishes."
-        )
-    end
-
-    local function NormalizeStep(step)
-        if step < 1 then return 1 end
-        if step > #stepOrder then return #stepOrder end
-        if stepOrder[step] == "selective" and state.mode ~= "selective" then
-            return NormalizeStep(step + (step > currentStep and 1 or -1))
-        end
-        return step
-    end
-
-    local function ShowStep(step)
-        currentStep = NormalizeStep(step)
-        for key, page in pairs(pages) do
-            if key == StepKey() then page:Show() else page:Hide() end
-        end
-        local key = StepKey()
-        stepLabel:SetText("Step " .. currentStep .. " of " .. #stepOrder)
-        backBtn:SetShown(currentStep > 1)
-        nextBtn.Text:SetText(key == "review" and "Install" or "Next")
-        if key == "layout" and pages.layout and pages.layout.RefreshLayoutChoices then
-            pages.layout.RefreshLayoutChoices()
-        end
-        if key == "visibility" and pages.visibility and pages.visibility.RefreshUnitFrameOptions then
-            pages.visibility.RefreshUnitFrameOptions()
-        end
-        if key == "review" then UpdateReview() end
-        SetPreview(key, key == "mode" and "Install Type" or key == "layout" and "Layout Preset" or key == "profiles" and "Profiles" or key == "addons" and "Addon Profiles" or key == "selective" and "Selective Import" or key == "visibility" and "Visibility" or key == "rounded" and "Rounded Borders" or "Review")
-    end
-
-    function addonTable.ResetOakGuidedInstaller()
-        ResetInstallerState()
-        ShowStep(1)
-    end
-
-    local function ApplyOptionalProfile(addon, role)
-        if not addon or not addon.func or not IsAddonReady(addon.folder) then return end
-        local profileName = role == "heals" and state.profiles.heals or state.profiles.dps
-        local ok, err = pcall(addon.func, profileName, role)
+    local function RunUpdate()
+        local ok, problem = ApplyUpdate(state, steps.Update:GetPicked())
         if not ok then
-            print("|cffff0000[OakUI] Error installing " .. addon.name .. ":|r " .. tostring(err))
-        end
-    end
-
-    local installerModal
-    local function ShowOakInstallerModal(options)
-        options = options or {}
-        if not installerModal then
-            local rootFrame = _G.OakUIProfileManager or parentFrame:GetParent() or UIParent
-            installerModal = CreateFrame("Frame", "OakUI_InstallerModal", rootFrame, "BackdropTemplate")
-            installerModal:SetSize(430, 174)
-            installerModal:SetPoint("CENTER", rootFrame, "CENTER", 0, 0)
-            installerModal:SetFrameStrata("FULLSCREEN_DIALOG")
-            installerModal:SetFrameLevel((rootFrame.GetFrameLevel and rootFrame:GetFrameLevel() or 900) + 80)
-            installerModal:SetToplevel(true)
-            installerModal:EnableMouse(true)
-            installerModal:SetMovable(true)
-            installerModal:RegisterForDrag("LeftButton")
-            installerModal:SetScript("OnDragStart", function(self) self:StartMoving() end)
-            installerModal:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-            installerModal:Hide()
-            installerModal:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 2 })
-            installerModal:SetBackdropColor(0.106, 0.106, 0.129, 0.98)
-            installerModal:SetBackdropBorderColor(r, g, b, 1)
-
-            installerModal.Text = installerModal:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            installerModal.Text:SetPoint("TOPLEFT", installerModal, "TOPLEFT", 24, -24)
-            installerModal.Text:SetPoint("TOPRIGHT", installerModal, "TOPRIGHT", -24, -24)
-            installerModal.Text:SetJustifyH("CENTER")
-            installerModal.Text:SetJustifyV("MIDDLE")
-            installerModal.Text:SetTextColor(1, 1, 1)
-
-            installerModal.Accept = MakeFlatButton(installerModal, "Okay", 144, 26)
-            installerModal.Accept:SetPoint("BOTTOMRIGHT", installerModal, "BOTTOM", -6, 18)
-            installerModal.Accept:SetFrameLevel(installerModal:GetFrameLevel() + 20)
-            installerModal.Accept:EnableMouse(true)
-            installerModal.Accept:RegisterForClicks("AnyUp")
-
-            installerModal.Cancel = MakeFlatButton(installerModal, "Cancel", 144, 26)
-            installerModal.Cancel:SetPoint("BOTTOMLEFT", installerModal, "BOTTOM", 6, 18)
-            installerModal.Cancel:SetFrameLevel(installerModal:GetFrameLevel() + 20)
-            installerModal.Cancel:EnableMouse(true)
-            installerModal.Cancel:RegisterForClicks("AnyUp")
-        end
-
-        local modalParent = installerModal:GetParent()
-        installerModal:SetFrameLevel((modalParent and modalParent.GetFrameLevel and modalParent:GetFrameLevel() or 900) + 80)
-        installerModal.Accept:SetFrameLevel(installerModal:GetFrameLevel() + 20)
-        installerModal.Cancel:SetFrameLevel(installerModal:GetFrameLevel() + 20)
-        installerModal:SetHeight(options.height or 174)
-        installerModal:SetBackdropBorderColor(r, g, b, 1)
-        installerModal.Text:SetText(options.text or "")
-        installerModal.Accept.Text:SetText(options.acceptText or "Okay")
-        installerModal.Cancel.Text:SetText(options.cancelText or "Cancel")
-        installerModal.Cancel:SetShown(options.cancelText ~= false)
-
-        installerModal.Accept:SetScript("OnClick", function()
-            installerModal:Hide()
-            if type(options.onAccept) == "function" then options.onAccept() end
-        end)
-        installerModal.Cancel:SetScript("OnClick", function()
-            installerModal:Hide()
-            if type(options.onCancel) == "function" then options.onCancel() end
-        end)
-
-        if options.cancelText == false then
-            installerModal.Accept:ClearAllPoints()
-            installerModal.Accept:SetPoint("BOTTOM", installerModal, "BOTTOM", 0, 18)
-        else
-            installerModal.Accept:ClearAllPoints()
-            installerModal.Accept:SetPoint("BOTTOMRIGHT", installerModal, "BOTTOM", -6, 18)
-        end
-
-        installerModal:Show()
-        if installerModal.Raise then installerModal:Raise() end
-        return installerModal
-    end
-
-    local function BlockInstallInCombat()
-        if not (InCombatLockdown and InCombatLockdown()) then return false end
-        ShowOakInstallerModal({
-            text = "OakUI cannot install profiles while you are in combat.\n\nLeave combat and run the install again.",
-            acceptText = "Okay",
-            cancelText = false,
-        })
-        return true
-    end
-
-    local function AddExistingProfile(existing, seen, profileName)
-        profileName = TrimText(profileName)
-        if profileName == "" or seen[profileName] then return end
-        local db = type(_G.EllesmereUIDB) == "table" and _G.EllesmereUIDB
-        local profiles = db and db.profiles
-        if type(profiles) == "table" and type(profiles[profileName]) == "table" then
-            seen[profileName] = true
-            table.insert(existing, profileName)
-        end
-    end
-
-    local function GetFreshInstallExistingProfiles()
-        local existing, seen = {}, {}
-        if state.mode ~= "fresh" then return existing end
-        if state.roles.dps then AddExistingProfile(existing, seen, state.profiles.dps) end
-        if state.roles.heals then AddExistingProfile(existing, seen, state.profiles.heals) end
-        return existing
-    end
-
-    local function DeleteFreshInstallProfiles(profileNames)
-        if type(profileNames) ~= "table" then return true end
-        if not _G.EllesmereUI or type(_G.EllesmereUI.DeleteProfile) ~= "function" then
-            print("|cffff0000[OakUI]|r EllesmereUI profile delete API is unavailable. Install cancelled.")
-            return false
-        end
-
-        for _, profileName in ipairs(profileNames) do
-            if profileName == "Default" then
-                print("|cffff0000[OakUI]|r OakUI will not overwrite EllesmereUI's Default profile. Choose another profile name.")
-                ShowStep(3)
-                return false
-            end
-        end
-
-        for _, profileName in ipairs(profileNames) do
-            local ok, err = pcall(_G.EllesmereUI.DeleteProfile, profileName)
-            if not ok then
-                print("|cffff0000[OakUI]|r Could not delete existing EllesmereUI profile '" .. tostring(profileName) .. "': " .. tostring(err))
-                return false
-            end
-        end
-        return true
-    end
-
-    local function ConfirmFreshInstallOverwriteIfNeeded(continueFunc)
-        local existing = GetFreshInstallExistingProfiles()
-        if #existing == 0 then return false end
-
-        for _, profileName in ipairs(existing) do
-            if profileName == "Default" then
-                print("|cffff0000[OakUI]|r OakUI will not overwrite EllesmereUI's Default profile. Choose another profile name.")
-                ShowStep(3)
-                return true
-            end
-        end
-
-        ShowOakInstallerModal({
-            text = "Fresh install will overwrite the existing EllesmereUI profile(s):\n\n" .. table.concat(existing, "\n") .. "\n\nDelete the old profile data and continue?",
-            acceptText = "Overwrite",
-            cancelText = "Cancel",
-            height = 188,
-            onAccept = function()
-                if DeleteFreshInstallProfiles(existing) then
-                    continueFunc()
-                end
-            end,
-        })
-        return true
-    end
-
-    local function ApplyInstall(skipFreshOverwriteCheck)
-        if BlockInstallInCombat() then return end
-
-        if not state.roles.dps and not state.roles.heals then
-            print("|cffff0000[OakUI]|r Select at least one profile to import.")
-            ShowStep(2)
+            ShowStep(current, problem)
             return
         end
+        Finish(state.practice and "The practice copy is updated. After the reload, type /oakpractice to delete it and go back to your own profile."
+            or "Your picks are saved, and everything you left unticked stays as it was.",
+            state.practice and "The practice update is applied. Reload to see it." or "OakUI is updated. Reload to finish.")
+    end
 
-        if not skipFreshOverwriteCheck and ConfirmFreshInstallOverwriteIfNeeded(function()
-            ApplyInstall(true)
-        end) then
+    local function RunInstall()
+        local ok, message = ApplyInstall(state)
+        if not ok then
+            ShowStep(#flow, message)
             return
         end
-
-        local selection = state.mode == "fresh" and { all = true } or state.selection
-        if addonTable.SetOakLayoutPreset then
-            addonTable.SetOakLayoutPreset(state.layoutKey)
-        end
-
-        -- Set the rounded-border preference before importing profile strings.
-        -- The import hooks then normalize every imported profile using the
-        -- same preference, including opt-out fallback borders.
-        if addonTable.ApplyOakInstallerRoundedBorders then
-            addonTable.ApplyOakInstallerRoundedBorders(state.rounded)
-        end
-
-        local importedDPS, importedHeals
-        local editModeImported = true
-        local chatLayoutApplied = false
-        if state.mode == "fresh" then
-            if state.roles.dps then
-                local ok, err = pcall(Inj.Ellesmere, state.profiles.dps, "dps")
-                importedDPS = ok
-                if not ok then print("|cffff0000[OakUI] Error importing Tank/DPS EUI profile:|r " .. tostring(err)) end
-            end
-            if state.roles.heals then
-                local ok, err = pcall(Inj.Ellesmere, state.profiles.heals, "heals")
-                importedHeals = ok
-                if not ok then print("|cffff0000[OakUI] Error importing Healer EUI profile:|r " .. tostring(err)) end
-            end
-        else
-            if state.roles.dps then
-                importedDPS = addonTable.ApplyOakEllesmereProfileImport(state.profiles.dps, "dps", selection, false)
-            end
-            if state.roles.heals then
-                importedHeals = addonTable.ApplyOakEllesmereProfileImport(state.profiles.heals, "heals", selection, false)
-            end
-        end
-
-        if state.mode == "fresh" then
-            if Inj.EditMode then
-                local ok, result = pcall(addonTable.ImportOakEditModeLayout, false)
-                editModeImported = ok and result == true
-                if not ok then
-                    print("|cffff0000[OakUI Error]|r Edit Mode import failed: " .. tostring(result))
-                end
-            end
-            if addonTable.ApplyOakFontPreset then pcall(addonTable.ApplyOakFontPreset) end
-        end
-
-        if addonTable.RegisterOakRoleProfileName then
-            if importedDPS then addonTable.RegisterOakRoleProfileName("dps", state.profiles.dps) end
-            if importedHeals then addonTable.RegisterOakRoleProfileName("heals", state.profiles.heals) end
-        end
-
-        if state.chatLayout then
-            if addonTable.ScheduleChatWindowsAfterEllesmereProfile then
-                chatLayoutApplied = addonTable.ScheduleChatWindowsAfterEllesmereProfile(true) == true
-            elseif addonTable.SetupChatWindows then
-                chatLayoutApplied = addonTable.SetupChatWindows(true) == true
-            end
-        end
-
-        if state.autoAssign and state.roles.dps and state.roles.heals and addonTable.AssignOakEllesmereProfilesToSpecs then
-            addonTable.AssignOakEllesmereProfilesToSpecs(state.profiles.dps, state.profiles.heals)
-        end
-
-        if addonTable.ApplyOakInstallerRoundedBorders then
-            addonTable.ApplyOakInstallerRoundedBorders(state.rounded)
-        end
-
-        for _, addon in ipairs(FlagshipAddons) do
-            if addon.name == "DBM (Optional)" or addon.name == "BigWigs (Optional)" then
-                if addon.name == "DBM (Optional)" and state.optionalProfiles.dbm then
-                    ApplyOptionalProfile(addon, "dps")
-                elseif addon.name == "BigWigs (Optional)" and state.optionalProfiles.bigwigs then
-                    ApplyOptionalProfile(addon, "dps")
-                end
-            elseif addon.name == "wMarker (Optional)" and state.optionalProfiles.wmarker then
-                ApplyOptionalProfile(addon, "dps")
-            end
-        end
-
-        if addonTable.SetOakInstallActiveEllesmereProfile and (importedDPS or importedHeals) then
-            local ok, err = pcall(
-                addonTable.SetOakInstallActiveEllesmereProfile,
-                state.profiles.dps,
-                state.profiles.heals,
-                importedDPS == true,
-                importedHeals == true
-            )
-            if not ok then
-                print("|cffff0000[OakUI]|r Could not set active EllesmereUI profile after install: " .. tostring(err))
-            end
-        end
-
-        -- Apply profile-backed visibility settings only after the intended
-        -- imported profile is active. Importing both roles leaves the second
-        -- import active until SetOakInstallActiveEllesmereProfile resolves it.
-        if addonTable.ApplyOakInstallerVisibilityTweaks then
-            addonTable.ApplyOakInstallerVisibilityTweaks(state.visibility)
-        end
-
-        if state.mode == "fresh" and addonTable.ApplyOakFirstInstallDefaults then
-            local ok, err = pcall(addonTable.ApplyOakFirstInstallDefaults)
-            if not ok then
-                print("|cffff0000[OakUI]|r Could not apply first-install defaults: " .. tostring(err))
-            end
-        end
-
-        if addonTable.MarkInstallerComplete and (importedDPS or importedHeals) then
-            addonTable.MarkInstallerComplete()
-        end
-        if (importedDPS or importedHeals) and addonTable.MarkInstallerVisibilityAfterReload then
-            addonTable.MarkInstallerVisibilityAfterReload(state.visibility)
-        end
-        if (state.mode == "fresh" or addonTable.IsForever) and (importedDPS or importedHeals) and addonTable.MarkEllesmereCDMRepopulateAfterReload then
-            addonTable.MarkEllesmereCDMRepopulateAfterReload()
-        end
-        if state.chatLayout and chatLayoutApplied then
-            if addonTable.MarkOakChatGeometryAfterReload then
-                addonTable.MarkOakChatGeometryAfterReload()
-            elseif addonTable.MarkOakChatLayoutAfterReload then
-                addonTable.MarkOakChatLayoutAfterReload()
-            end
-        end
-        local function ShowReloadPrompt()
-            local message = editModeImported and "OakUI install is complete."
-                or "OakUI profile setup finished, but the OakUI Edit Mode layout was not imported and activated. Check chat for the error, then retry Import Layout."
-            addonTable.ShowReloadPrompt(message .. "\n\nReload your UI now?")
-        end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(1.5, ShowReloadPrompt)
-        else
-            ShowReloadPrompt()
-        end
+        Finish("Your profile, layout and chat choice are saved. "
+            .. (message or "After the reload, a short tour shows you where everything went."), "OakUI is installed. Reload to finish.")
     end
 
-    function addonTable.ApplyOakQuickInstall(options)
-        ResetInstallerState({
-            mode = "fresh",
-            dps = options and options.dps,
-            heals = options and options.heals,
-            dpsProfile = options and options.dpsProfile,
-            healsProfile = options and options.healsProfile,
-            autoAssign = options and options.autoAssign,
-            layoutKey = options and options.layoutKey or "native",
-            selectionMode = "all",
-            chatLayout = true,
-            optionalProfiles = options and options.optionalProfiles,
-        })
-        ApplyInstall()
-    end
-
-    backBtn:SetScript("OnClick", function() ShowStep(currentStep - 1) end)
-    nextBtn:SetScript("OnClick", function()
-        if StepKey() == "review" then
-            ApplyInstall()
-        else
-            ShowStep(currentStep + 1)
+    back = Kit.Button(page, "Back", false, function()
+        if current > 1 then ShowStep(current - 1) else addonTable.ShowPage("home") end
+    end)
+    back:SetPoint("BOTTOMLEFT", 44, 24)
+    startOver = Kit.Button(page, "Reinstall from scratch", false, function()
+        state.startOver = true
+        ShowStep(2)
+    end)
+    startOver:SetPoint("LEFT", back, "RIGHT", 10, 0)
+    next = Kit.Button(page, "Next", true, function()
+        if flow[current] == "Update" then
+            RunUpdate()
+            return
+        elseif current == 1 or current < #flow then
+            ShowStep(current + 1)
+            return
+        end
+        local problem, replaced = GetInstallProblem(state), GetProfilesToReplace(state)
+        if problem or #replaced == 0 then
+            RunInstall()
+            return
+        end
+        local popup = StaticPopup_Show("OAKUI_REPLACE", table.concat(replaced, " and "), nil, RunInstall)
+        if popup then
+            popup:SetFrameStrata("TOOLTIP")
+            popup:Raise()
         end
     end)
+    next:SetPoint("BOTTOMRIGHT", -44, 24)
 
-    parentFrame:SetScript("OnShow", function() ShowStep(currentStep) end)
-    ShowStep(1)
-end
+    function page:Refresh()
+        -- Practice started or ended since the last time.
+        if state.practice ~= addonTable.GetOakPracticeProfile() then
+            for _, step in pairs(steps) do step:Hide() end
+            steps, state = {}, NewState()
+            ShowStep(1)
+        elseif not done:IsShown() then
+            ShowStep(current)
+        end
+    end
+end)

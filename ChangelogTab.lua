@@ -1,68 +1,30 @@
-local addonName, addonTable = ...
+local _, addonTable = ...
 local P = addonTable.Profiles
+local Kit = addonTable.Kit
+local WIDTH = Kit.CONTENT_WIDTH
 
-function addonTable.BuildChangelogUI(parentFrame)
-    local cWrap = addonTable.cWrap
-    local SkinScrollbar = addonTable.SkinScrollbar
+Kit.Page("changelog", function(page)
+    Kit.PageTitle(page, "What's new")
+    local scroll = Kit.Scroll(page, WIDTH, 480)
+    scroll:SetPoint("TOPLEFT", 44, -94)
+    local list = scroll.child
 
-    local Title = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    Title:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", 15, -16)
-    Title:SetJustifyH("LEFT")
-    Title:SetText(cWrap .. "Changelog|r")
-
-    local ScrollFrame = CreateFrame("ScrollFrame", "OakUI_ChangelogScroll", parentFrame, "UIPanelScrollFrameTemplate")
-    local ScrollChild = CreateFrame("Frame", nil, ScrollFrame)
-    ScrollFrame:SetScrollChild(ScrollChild)
-    ScrollFrame:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", 15, -56)
-    ScrollFrame:SetPoint("BOTTOMRIGHT", parentFrame, "BOTTOMRIGHT", -30, 20)
-
-    -- Dynamically stretch child width when window resizes
-    ScrollFrame:SetScript("OnSizeChanged", function(self, width, height) self:GetScrollChild():SetWidth(width) end)
-    local initialWidth = math.max(420, parentFrame:GetWidth() - 60)
-    ScrollChild:SetWidth(initialWidth)
-
-    SkinScrollbar(ScrollFrame)
-
-    local history = P.CHANGELOG or {}
-    local yOffset = -10
-
-    for i, entry in ipairs(history) do
-        -- Version & Date Header
-        local header = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        header:SetPoint("TOPLEFT", ScrollChild, "TOPLEFT", 5, yOffset)
-        header:SetWidth(initialWidth - 20)
-        header:SetText(cWrap .. (entry.version or "Unknown Version") .. "|r  -  " .. (entry.date or ""))
-        
-        yOffset = yOffset - 22
-
-        -- Bullet Points
-        if entry.notes then
-            for _, note in ipairs(entry.notes) do
-                local bullet = ScrollChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                bullet:SetPoint("TOPLEFT", ScrollChild, "TOPLEFT", 15, yOffset)
-                bullet:SetWidth(initialWidth - 45)
-                bullet:SetJustifyH("LEFT")
-                bullet:SetJustifyV("TOP")
-                if bullet.SetWordWrap then bullet:SetWordWrap(true) end
-                bullet:SetText("• " .. note)
-                
-                local measuredHeight = bullet:GetStringHeight() or 12
-                local estimatedLines = math.ceil((string.len(note or "") + 2) / 72)
-                local height = math.max(measuredHeight, estimatedLines * 12, 12)
-                yOffset = yOffset - height - 6
-            end
+    local y = 0
+    for _, entry in ipairs(P.CHANGELOG or {}) do
+        local title = Kit.Text(list, 17, "goldText", entry.version or "")
+        title:SetPoint("TOPLEFT", 0, -y)
+        local date = Kit.Text(list, 13, "muted", entry.date or "")
+        date:SetPoint("LEFT", title, "RIGHT", 12, 0)
+        y = y + 28
+        for _, note in ipairs(entry.notes or {}) do
+            local bullet = Kit.Text(list, 14, "gold", "\226\128\162")
+            bullet:SetPoint("TOPLEFT", 4, -y)
+            local text = Kit.Text(list, 14, "text", note, WIDTH - 48)
+            text:SetPoint("TOPLEFT", 20, -y)
+            y = y + text:GetStringHeight() + 7
         end
-        
-        -- Divider line between updates (skip on the last one)
-        if i < #history then
-            local divider = ScrollChild:CreateTexture(nil, "ARTWORK")
-            divider:SetColorTexture(1, 1, 1, 0.1)
-            divider:SetHeight(1)
-            divider:SetPoint("TOPLEFT", ScrollChild, "TOPLEFT", 5, yOffset - 5)
-            divider:SetPoint("TOPRIGHT", ScrollChild, "TOPRIGHT", -15, yOffset - 5)
-            yOffset = yOffset - 20
-        end
+        y = y + 18
     end
-
-    ScrollChild:SetHeight(math.abs(yOffset))
-end
+    scroll:SetContentHeight(y)
+    Kit.Button(page, "Back to Help", false, function() addonTable.ShowPage("help") end):SetPoint("BOTTOMLEFT", 44, 24)
+end, "help")

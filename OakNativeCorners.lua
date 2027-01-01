@@ -11,15 +11,12 @@ function addonTable.GetOakCornerRadius()
     return math.max(0, math.min(16, math.floor(value + 0.5)))
 end
 
-function addonTable.SetOakCornerRadius(value, deferPrompt)
+function addonTable.SetOakCornerRadius(value)
     value = math.max(0, math.min(16, math.floor((tonumber(value) or 8) + 0.5)))
     if value == addonTable.GetOakCornerRadius() then return end
     _G.OakUI_DB = _G.OakUI_DB or {}
     _G.OakUI_DB.visibility = _G.OakUI_DB.visibility or {}
     _G.OakUI_DB.visibility.cornerRadius = value
-    if not deferPrompt and addonTable.ShowReloadPrompt then
-        addonTable.ShowReloadPrompt("Reload to apply Corner Radius to all enabled rounded borders.")
-    end
 end
 
 function addonTable.ApplyOakNativeCornerSettings(settings, styleKey)
@@ -41,36 +38,19 @@ function addonTable.ApplyOakNativePartyCorners(settings)
     settings.party_borderTexture = style
 end
 
-function addonTable.CreateOakCornerPreview(parent, x, y, width)
+function addonTable.CreateOakCornerPreview(parent, width, height)
     local preview = CreateFrame("Frame", nil, parent)
-    preview:SetPoint("TOPLEFT", parent, "TOPLEFT", x, y)
-    preview:SetSize(width, 40)
+    preview:SetSize(width, height)
     local fill = preview:CreateTexture(nil, "BACKGROUND")
     fill:SetAllPoints()
-    fill:SetColorTexture(0.58, 0.39, 0.72, 1)
-    local label = preview:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    label:SetPoint("CENTER")
+    fill:SetColorTexture(0.66, 0.34, 0.1, 1)
     local opts = { roots = {}, textures = { fill }, border = preview, style = "solid" }
-    function preview:UpdateRadius(value)
-        value = math.max(0, math.min(16, math.floor(value + 0.5)))
-        label:SetText("Corner Radius: " .. value)
-        if addonTable.HasOakNativeCorners() then
-            local E = _G.EllesmereUI
-            E.ApplyBorderStyle(self, 1, 0, 0, 0, 1, "solid")
-            E.RoundCorners(self, value, opts)
-        end
+    function preview:Refresh()
+        if not addonTable.HasOakNativeCorners() then return end
+        local E = _G.EllesmereUI
+        E.ApplyBorderStyle(self, 1, 0, 0, 0, 1, "solid")
+        E.RoundCorners(self, addonTable.GetOakCornerRadius(), opts)
     end
-    preview:SetScript("OnShow", function(self) self:UpdateRadius(addonTable.GetOakCornerRadius()) end)
-    preview:UpdateRadius(addonTable.GetOakCornerRadius())
-    local apply = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    apply:SetPoint("TOPLEFT", preview, "BOTTOMLEFT", 0, -6)
-    apply:SetSize(width, 22)
-    apply:SetText("Apply Radius / Reload")
-    apply:SetScript("OnClick", function()
-        if addonTable.ShowReloadPrompt then
-            addonTable.ShowReloadPrompt("Reload to apply Corner Radius to all enabled rounded borders.")
-        end
-    end)
     return preview
 end
 

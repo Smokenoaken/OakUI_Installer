@@ -310,121 +310,6 @@ function addonTable.RefreshEllesmereChatLineFade()
     chatFadeApplied = ChatLineFadeEnabled() or ChatFadeDisabled() or EnsureVisibilityDB().chatFadeDisabledApplied == true
 end
 
-function addonTable.RefreshEllesmereResourceAnchor(force)
-    if InCombatLockdown and InCombatLockdown() then return end
-
-    local db = EnsureVisibilityDB()
-    db.compactClassResource = false
-end
-
-local TOOLTIP_ANCHOR_KEY = "OakUI_Tooltip"
-local tooltipAnchorFrame
-local tooltipAnchorRegistered
-
-local function TooltipAnchorEnabled()
-    -- Disabled pending a safer integration path. Hooking Blizzard's tooltip
-    -- anchor pipeline can taint secure tooltip data processing.
-    return false
-end
-
-local function EnsureTooltipAnchorFrame()
-    if tooltipAnchorFrame then return tooltipAnchorFrame end
-
-    tooltipAnchorFrame = CreateFrame("Frame", "OakUI_EllesmereTooltipAnchor", UIParent)
-    tooltipAnchorFrame:SetSize(180, 42)
-    tooltipAnchorFrame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -24, 170)
-    tooltipAnchorFrame:SetFrameStrata("TOOLTIP")
-    tooltipAnchorFrame:SetAlpha(0)
-    tooltipAnchorFrame:EnableMouse(false)
-    tooltipAnchorFrame:Hide()
-    return tooltipAnchorFrame
-end
-
-local function GetTooltipAnchorPosition()
-    local db = EnsureVisibilityDB()
-    if type(db.tooltipAnchorPosition) == "table" and db.tooltipAnchorPosition.point then
-        return db.tooltipAnchorPosition
-    end
-    return { point = "BOTTOMRIGHT", relPoint = "BOTTOMRIGHT", x = -24, y = 170 }
-end
-
-local function ApplyTooltipAnchorPosition(force)
-    if not force and _G.EllesmereUI and _G.EllesmereUI._unlockActive then return end
-    local frame = EnsureTooltipAnchorFrame()
-    local pos = GetTooltipAnchorPosition()
-    frame:ClearAllPoints()
-    frame:SetPoint(pos.point or "BOTTOMRIGHT", UIParent, pos.relPoint or pos.point or "BOTTOMRIGHT", pos.x or -24, pos.y or 170)
-end
-
-local function RegisterTooltipUnlockElement()
-    if not TooltipAnchorEnabled() or tooltipAnchorRegistered then return end
-    if not _G.EllesmereUI or not _G.EllesmereUI.RegisterUnlockElements or not _G.EllesmereUI.MakeUnlockElement then return end
-
-    local MK = _G.EllesmereUI.MakeUnlockElement
-    local elements = {
-        MK({
-            key = TOOLTIP_ANCHOR_KEY,
-            label = "Tooltip Anchor",
-            group = "OakUI",
-            order = 900,
-            noResize = true,
-            noAnchorTarget = true,
-            getFrame = EnsureTooltipAnchorFrame,
-            getSize = function()
-                return 180, 42
-            end,
-            savePos = function(_, point, relPoint, x, y)
-                EnsureVisibilityDB().tooltipAnchorPosition = {
-                    point = point or "BOTTOMRIGHT",
-                    relPoint = relPoint or point or "BOTTOMRIGHT",
-                    x = x or -24,
-                    y = y or 170,
-                }
-                ApplyTooltipAnchorPosition(true)
-            end,
-            loadPos = function()
-                return GetTooltipAnchorPosition()
-            end,
-            clearPos = function()
-                EnsureVisibilityDB().tooltipAnchorPosition = nil
-                ApplyTooltipAnchorPosition(true)
-            end,
-            applyPos = function()
-                ApplyTooltipAnchorPosition(true)
-            end,
-            isHidden = function()
-                return not TooltipAnchorEnabled()
-            end,
-        }),
-    }
-
-    _G.EllesmereUI:RegisterUnlockElements(elements)
-    tooltipAnchorRegistered = true
-end
-
-local function UnregisterTooltipUnlockElement()
-    if not tooltipAnchorRegistered then return end
-    if _G.EllesmereUI and _G.EllesmereUI.UnregisterUnlockElement then
-        _G.EllesmereUI:UnregisterUnlockElement(TOOLTIP_ANCHOR_KEY)
-    end
-    tooltipAnchorRegistered = nil
-end
-
-function addonTable.RefreshEllesmereTooltipAnchor()
-    if not IsEllesmereProvider() then return end
-    EnsureVisibilityDB().tooltipAnchor = false
-    local anchorFrame = EnsureTooltipAnchorFrame()
-    ApplyTooltipAnchorPosition()
-
-    if TooltipAnchorEnabled() then
-        anchorFrame:Show()
-        RegisterTooltipUnlockElement()
-    else
-        anchorFrame:Hide()
-        UnregisterTooltipUnlockElement()
-    end
-end
-
 local function RestoreAlwaysVisibleActionBar(settings)
     if type(settings) ~= "table" then return end
     settings.barVisibility = "always"
@@ -509,21 +394,13 @@ function addonTable.QueueEllesmereChatLineFadeRefresh()
 end
 
 local function ScheduleLayoutRefresh()
-    ScheduleRefresh("tooltip", 0.2, addonTable.RefreshEllesmereTooltipAnchor, 1)
     ScheduleRefresh("specialActionBars", 0.3, addonTable.RefreshEllesmereSpecialActionBarVisibility, 1)
-end
-
-local function ScheduleDeprecatedResourceCleanup()
-    ScheduleRefresh("tooltipSpec", 0.2, addonTable.RefreshEllesmereTooltipAnchor, 1)
 end
 
 frame:RegisterEvent("PLAYER_LOGIN")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
 frame:RegisterEvent("UPDATE_CHAT_WINDOWS")
 frame:RegisterEvent("UPDATE_FLOATING_CHAT_WINDOWS")
-frame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
-frame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
-frame:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
 frame:RegisterEvent("UPDATE_EXTRA_ACTIONBAR")
 frame:RegisterEvent("LFG_UPDATE")
 frame:RegisterEvent("LFG_QUEUE_STATUS_UPDATE")
@@ -539,8 +416,6 @@ frame:SetScript("OnEvent", function(_, event)
         -- the selected per-line fade settings again after Blizzard/EUI finish
         -- rebuilding the chat windows.
         ScheduleChatLineFadeRefresh()
-    elseif event == "PLAYER_SPECIALIZATION_CHANGED" or event == "ACTIVE_TALENT_GROUP_CHANGED" or event == "UPDATE_SHAPESHIFT_FORM" then
-        ScheduleDeprecatedResourceCleanup()
     elseif event == "UPDATE_EXTRA_ACTIONBAR" or event == "LFG_UPDATE" or event == "LFG_QUEUE_STATUS_UPDATE" or event == "LFG_ROLE_CHECK_UPDATE" or event == "LFG_PROPOSAL_UPDATE" then
         ScheduleRefresh("specialActionBars", 0, addonTable.RefreshEllesmereSpecialActionBarVisibility, 0.25)
     end

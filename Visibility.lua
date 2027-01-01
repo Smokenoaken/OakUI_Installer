@@ -1,46 +1,5 @@
 local addonName, addonTable = ...
 
-local _, playerClass = UnitClass("player")
-local classColor = C_ClassColor.GetClassColor(playerClass)
-local r, g, b = classColor.r, classColor.g, classColor.b
-local cWrap = "|c" .. classColor:GenerateHexColor()
-
-local function MakeVisibilityCheckbox(parent, text, updateFunc, getStateFunc, afterUpdateFunc)
-    local btn = CreateFrame("Button", nil, parent)
-    btn:SetSize(20, 20)
-    local border = btn:CreateTexture(nil, "BACKGROUND")
-    border:SetAllPoints()
-    border:SetColorTexture(0.3, 0.32, 0.38, 1)
-    local inner = btn:CreateTexture(nil, "ARTWORK")
-    inner:SetPoint("TOPLEFT", 2, -2)
-    inner:SetPoint("BOTTOMRIGHT", -2, 2)
-    local label = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    label:SetPoint("LEFT", btn, "RIGHT", 10, 0)
-    label:SetJustifyH("LEFT")
-    label:SetText(text)
-
-    btn.UpdateState = function(self)
-        if getStateFunc() then
-            inner:SetColorTexture(r, g, b, 1)
-        else
-            inner:SetColorTexture(0.137, 0.141, 0.172, 1)
-        end
-    end
-
-    btn:SetScript("OnClick", function(self)
-        local newState = not getStateFunc()
-        updateFunc(newState)
-        if afterUpdateFunc then afterUpdateFunc(newState) end
-        self:UpdateState()
-        if parent.UpdateVisibilityCheckboxes then
-            parent:UpdateVisibilityCheckboxes()
-        end
-
-    end)
-
-    return btn, label
-end
-
 local function EnsureVisibilityDB()
     if not OakUI_DB then OakUI_DB = {} end
     if not OakUI_DB.visibility then OakUI_DB.visibility = {} end
@@ -2156,99 +2115,114 @@ function addonTable.ApplyOakRoundThinBossModBarsIfEnabled()
     RefreshBossModRoundThinBorders()
 end
 
-local function IsBlizziRoundThinEnabled()
-    if addonTable.IsForever then return false end
-    return EnsureVisibilityDB().roundThinBlizziInterrupts == true
-end
+-- ==========================================
+-- ROUNDED ICONS
+-- ==========================================
+-- EllesmereUI's own control (Appearance, Icons, Corner Radius) reaches every
+-- icon of the profile in use. It lives in EllesmereUI's options addon, which
+-- loads on demand, so a profile that is not in use is written here instead.
+local ICON_BAR_KEYS = {
+    "MainBar", "Bar2", "Bar3", "Bar4", "Bar5", "Bar6", "Bar7", "Bar8", "Bar9", "Bar10", "StanceBar", "PetBar",
+}
 
-local function ApplyBlizziRoundThinBorderFrame(BIT, frame)
-    if not BIT or not frame then return false end
-    local UI = BIT.UI
-    if addonTable.RegisterOakMedia then
-        addonTable.RegisterOakMedia()
-    elseif addonTable.RegisterOakFonts then
-        addonTable.RegisterOakFonts()
+local function WriteIconCorners(profileName, radius)
+    local profiles = type(_G.EllesmereUIDB) == "table" and _G.EllesmereUIDB.profiles
+    local addons = type(profiles) == "table" and type(profiles[profileName]) == "table" and profiles[profileName].addons
+    if type(addons) ~= "table" then return end
+
+    local function Child(settings, ...)
+        for index = 1, select("#", ...) do
+            settings = type(settings) == "table" and settings[select(index, ...)]
+        end
+        return type(settings) == "table" and settings or {}
     end
-    if addonTable.RegisterOakRoundThinBorderRenderer then
-        addonTable.RegisterOakRoundThinBorderRenderer()
+    local function Set(settings, field)
+        if type(settings) == "table" then settings[field] = radius end
     end
 
-    local borderFrame = frame.borderOverlay
-    if not borderFrame or not addonTable.ApplyOakRoundThinBorderFrame then return false end
-    borderFrame:ClearAllPoints()
-    borderFrame:SetAllPoints(frame)
-    if borderFrame.SetBackdrop then borderFrame:SetBackdrop(nil) end
-
-    local bitDB = BIT.db or {}
-    addonTable.ApplyOakRoundThinBorderFrame(
-        borderFrame,
-        1,
-        bitDB.borderColorR or 0,
-        bitDB.borderColorG or 0,
-        bitDB.borderColorB or 0,
-        bitDB.borderColorA or 1,
-        0, 0, 0, 0
-    )
-
-    if frame.iconBorderOverlay then
-        if frame.iconBorderOverlay.SetBackdrop then frame.iconBorderOverlay:SetBackdrop(nil) end
-        if addonTable.HideOakRoundThinBorderFrame then
-            addonTable.HideOakRoundThinBorderFrame(frame.iconBorderOverlay)
+    local bars = Child(addons, "EllesmereUIActionBars", "bars")
+    for _, key in ipairs(ICON_BAR_KEYS) do Set(bars[key], "borderCornerRadius") end
+    for _, bar in pairs(Child(addons, "EllesmereUICooldownManager", "cdmBars", "bars")) do
+        if type(bar) == "table" and bar.key ~= "focuskick" and bar.key ~= "__ghost_cd" then
+            bar.borderCornerRadius = radius
         end
     end
 
-    frame._effectiveBorderSize = 0
-    if frame._iconS and UI and type(UI.ApplyBarContentInset) == "function" then
-        UI:ApplyBarContentInset(frame)
-    end
-    return true
-end
+    local unitFrames = Child(addons, "EllesmereUIUnitFrames")
+    for _, unit in ipairs({ "player", "target", "focus", "boss" }) do Set(unitFrames[unit], "auraBorderCornerRadius") end
+    local auraBars = Child(unitFrames, "playerAuraBars")
+    Set(auraBars.defaultBuffs, "borderCornerRadius")
+    Set(auraBars.defaultDebuffs, "borderCornerRadius")
+    for _, bar in pairs(Child(auraBars, "customBuffBars")) do Set(bar, "borderCornerRadius") end
 
-local function EnsureBlizziRoundThinHook()
-    local BIT = _G.BIT
-    if type(BIT) ~= "table" or type(BIT.UI) ~= "table" or type(BIT.UI.ApplyBorderToFrame) ~= "function" then return end
-    local UI = BIT.UI
-    if UI._oakRoundThinApplyBorderHooked then return end
-
-    local originalApplyBorderToFrame = UI.ApplyBorderToFrame
-    UI._oakRoundThinOriginalApplyBorderToFrame = originalApplyBorderToFrame
-    UI.ApplyBorderToFrame = function(self, frame, ...)
-        if IsBlizziRoundThinEnabled() then
-            if ApplyBlizziRoundThinBorderFrame(BIT, frame) then
-                return
+    local raidFrames = addons.EllesmereUIRaidFrames
+    Set(raidFrames, "debuffBorderCornerRadius")
+    for _, spec in pairs(Child(raidFrames, "bm2", "specs")) do
+        for _, indicator in pairs(Child(spec, "inds")) do
+            if type(indicator) == "table" and (indicator.type == "icon" or indicator.type == "square") then
+                indicator.indBorderCornerRadius = radius
             end
         end
-
-        if frame and frame.borderOverlay and addonTable.HideOakRoundThinBorderFrame then
-            addonTable.HideOakRoundThinBorderFrame(frame.borderOverlay)
-        end
-        return originalApplyBorderToFrame(self, frame, ...)
     end
-    UI._oakRoundThinApplyBorderHooked = true
+
+    for _, kind in ipairs({ "debuff", "buff", "cc" }) do
+        Set(addons.EllesmereUINameplates, kind .. "IconCornerRadius")
+    end
+    Set(Child(addons, "EllesmereUIAuraBuffReminders").display, "borderCornerRadius")
+    Set(Child(addons, "EllesmereUIQoL").battleRes, "borderCornerRadius")
 end
 
-local function RefreshBlizziRoundThinBorders()
-    if addonTable.IsForever then return end
-    EnsureBlizziRoundThinHook()
-    local BIT = _G.BIT
-    if type(BIT) == "table" and type(BIT.UI) == "table" and type(BIT.UI.ApplyBorderToAll) == "function" then
-        pcall(BIT.UI.ApplyBorderToAll, BIT.UI)
+local function GetIconRadius()
+    local looks = _G.EllesmereUI and _G.EllesmereUI._Looks
+    if looks and looks.Shown then return tonumber(looks.Shown("icons", "radius")) or 0 end
+    local actionBars = GetEllesmereAddonProfile("EllesmereUIActionBars")
+    local mainBar = actionBars and actionBars.bars and actionBars.bars.MainBar
+    if type(mainBar) == "table" then return tonumber(mainBar.borderCornerRadius) or 0 end
+    local unitFrames = GetEllesmereAddonProfile("EllesmereUIUnitFrames")
+    return unitFrames and unitFrames.player and tonumber(unitFrames.player.auraBorderCornerRadius) or 0
+end
+
+local function GetRoundedIcons()
+    return GetIconRadius() > 0
+end
+
+local function SetRoundedIcons(state)
+    local EUI = _G.EllesmereUI
+    if InCombatLockdown() then
+        print("|cff17ee15[OakUI]|r Leave combat to change rounded icons.")
+        return
+    end
+    if not (EUI and EUI.EnsureOptionsLoaded and EUI.EnsureOptionsLoaded() and EUI._Looks and EUI._Looks.SetAll) then
+        print("|cffff0000[OakUI Error]|r Rounded icons need the EllesmereUI Options addon.")
+        return
+    end
+
+    EnsureVisibilityDB().roundIcons = state == true
+    local radius = state and addonTable.GetOakCornerRadius() or 0
+    EUI._Looks.SetAll("icons", "radius", radius)
+
+    -- The other role's profile too, when an OakUI profile is in use.
+    local active = GetActiveEllesmereProfileName()
+    local dps, heals = addonTable.GetOakSyncedRoleProfileName("dps"), addonTable.GetOakSyncedRoleProfileName("heals")
+    if active == dps then
+        WriteIconCorners(heals, radius)
+    elseif active == heals then
+        WriteIconCorners(dps, radius)
     end
 end
 
-local function SetBlizziRoundThinBorders(state)
-    if addonTable.IsForever then return end
-    EnsureVisibilityDB().roundThinBlizziInterrupts = state == true
-    RefreshBlizziRoundThinBorders()
+local function SetCornerRadius(value)
+    local icons = GetRoundedIcons() or EnsureVisibilityDB().roundIcons == true
+    addonTable.SetOakCornerRadius(value)
+    if icons then SetRoundedIcons(true) end
+    addonTable.ApplyOakInterruptCornersIfEnabled()
+    addonTable.ApplyOakThreatMeterCorners()
 end
 
-local function GetBlizziRoundThinBorders()
-    return EnsureVisibilityDB().roundThinBlizziInterrupts == true
-end
-
-function addonTable.ApplyOakRoundThinBlizziInterruptsIfEnabled()
-    if EnsureVisibilityDB().roundThinBlizziInterrupts ~= true then return end
-    RefreshBlizziRoundThinBorders()
+-- For a profile that was just imported. Nothing chosen keeps what it came with.
+function addonTable.ApplyOakRoundedIconsIfChosen(profileName)
+    local state = EnsureVisibilityDB().roundIcons
+    if state ~= nil then WriteIconCorners(profileName, state and addonTable.GetOakCornerRadius() or 0) end
 end
 
 local function SetAllRoundedBorders(state)
@@ -2260,6 +2234,7 @@ local function SetAllRoundedBorders(state)
     SetTrackingBarRoundThinBorders(state)
     SetBossModRoundThinBorders(state)
     addonTable.SetOakInterruptCorners(state)
+    addonTable.SetOakThreatMeterCorners(state)
     SetDamageMeterRoundThinBorders(state)
     if addonTable.SetOakRoundThinDragonRidingBorders then
         addonTable.SetOakRoundThinDragonRidingBorders(state)
@@ -2274,7 +2249,9 @@ local function GetAllRoundedBorders()
         and GetTrackingBarRoundThinBorders()
         and (addonTable.IsForever or GetBossModRoundThinBorders())
         and (addonTable.IsForever or addonTable.GetOakInterruptCorners())
+        and (not addonTable.IsForever or addonTable.GetOakThreatMeterCorners())
         and GetDamageMeterRoundThinBorders()
+        and GetRoundedIcons()
         and addonTable.GetOakRoundThinDragonRidingBorders
         and (addonTable.IsForever or addonTable.GetOakRoundThinDragonRidingBorders())
 end
@@ -2441,58 +2418,38 @@ local function RefreshEllesmereChat()
     RefreshEllesmereOptionsPage()
 end
 
-local function SetEllesmereChatBackground(state)
-    local visibility = EnsureVisibilityDB()
-    visibility.chatBackgroundHidden = state == true
-    local chat = GetEllesmereAddonProfile("EllesmereUIChat", true)
-    local config = chat and (chat.chat or {})
-    if chat then
-        chat.chat = config
-    end
+local DEFAULT_CHAT_OPACITY = 0.5
 
-    local function ApplyChatBackgroundConfig(settings)
-        if type(settings) ~= "table" then return false end
-        settings.bgAlpha = state and 0 or 0.5
-        settings.idleFadeStrength = state and 100 or 40
-        return true
-    end
-
-    local changed = ApplyChatBackgroundConfig(config)
-    local ECHAT = GetEllesmereChatAddon()
-    if ECHAT and type(ECHAT.DB) == "function" then
-        local ok, liveConfig = pcall(ECHAT.DB)
-        if ok and type(liveConfig) == "table" and liveConfig ~= config then
-            changed = ApplyChatBackgroundConfig(liveConfig) or changed
-        end
-    end
-
-    if changed then
-        RefreshEllesmereChat()
-    end
+local function GetEllesmereChatConfigs(create)
+    local chat = GetEllesmereAddonProfile("EllesmereUIChat", create)
+    if chat and create then chat.chat = chat.chat or {} end
+    local saved = chat and chat.chat
+    local liveDB = _G._ECHAT_DB
+    local live = liveDB and liveDB.profile and liveDB.profile.chat
+    if live == saved then live = nil end
+    return saved, live
 end
 
+-- The opacity belongs to EUI's own slider. OakUI only writes it when the option
+-- is switched, and remembers the player's value so switching back restores it.
 local function GetEllesmereChatBackground()
-    local visibility = EnsureVisibilityDB()
-    if visibility.chatBackgroundHidden ~= nil then
-        return visibility.chatBackgroundHidden == true
-    end
-
-    local chat = GetEllesmereAddonProfile("EllesmereUIChat")
-    local config = chat and chat.chat
-    if not config then
-        local ECHAT = GetEllesmereChatAddon()
-        if ECHAT and type(ECHAT.DB) == "function" then
-            local ok, liveConfig = pcall(ECHAT.DB)
-            if ok then config = liveConfig end
-        end
-    end
-    if type(config) == "table" then
-        local hidden = (config.bgAlpha or 0.5) <= 0.01
-            and (config.idleFadeStrength or 40) >= 100
-        visibility.chatBackgroundHidden = hidden
-        return hidden
-    end
+    local saved, live = GetEllesmereChatConfigs()
+    local config = live or saved
+    if type(config) ~= "table" then return false end
+    local opacity = tonumber(config.bgAlpha)
+    if opacity and opacity <= 0.01 then return true end
+    EnsureVisibilityDB().chatOpacity = opacity
     return false
+end
+
+local function SetEllesmereChatBackground(state)
+    state = state == true
+    if GetEllesmereChatBackground() == state then return end
+    local opacity = state and 0 or EnsureVisibilityDB().chatOpacity or DEFAULT_CHAT_OPACITY
+    local saved, live = GetEllesmereChatConfigs(true)
+    if saved then saved.bgAlpha = opacity end
+    if live then live.bgAlpha = opacity end
+    RefreshEllesmereChat()
 end
 
 local function RefreshEllesmereCDM()
@@ -2717,9 +2674,9 @@ end
 local function SetEllesmereChatLineFade(state)
     local db = EnsureVisibilityDB()
     db.chatLineFade = state == true
-    if state == true then
-        db.disableChatFade = false
-    end
+    -- Off means no fading. Otherwise EUI's own fade would take over and hide
+    -- the whole window instead.
+    db.disableChatFade = state ~= true
     if addonTable.RefreshEllesmereChatLineFade then
         addonTable.RefreshEllesmereChatLineFade()
     end
@@ -2749,19 +2706,24 @@ local function SetEllesmereDisableChatFade(state)
     end
 end
 
+-- OakUI used to write its own opacity and a full-strength EUI fade at every
+-- login. Players who had line fading switched off kept losing their chat to it.
+local function ReleaseOldChatOverride()
+    local db = EnsureVisibilityDB()
+    local wasHidden = db.chatBackgroundHidden == true
+    db.chatBackgroundHidden = nil
+    if not wasHidden or db.chatLineFade ~= false or db.disableChatFade == true then return end
+
+    local saved, live = GetEllesmereChatConfigs()
+    local config = live or saved
+    if type(config) ~= "table" or config.idleFadeEnabled == false or config.idleFadeStrength ~= 100 then return end
+    if saved then saved.idleFadeStrength = 40 end
+    if live then live.idleFadeStrength = 40 end
+    SetEllesmereDisableChatFade(true)
+end
+
 local function GetEllesmereDisableChatFade()
     return EnsureVisibilityDB().disableChatFade == true
-end
-
-local function SetEllesmereTooltipAnchor(state)
-    EnsureVisibilityDB().tooltipAnchor = false
-    if addonTable.RefreshEllesmereTooltipAnchor then
-        addonTable.RefreshEllesmereTooltipAnchor()
-    end
-end
-
-local function GetEllesmereTooltipAnchor()
-    return false
 end
 
 local function SetUnitframes(state)
@@ -2804,13 +2766,12 @@ local function SetAllHidden(state)
     SetEllesmereSmartPlayer(state)
     SetEllesmerePlayerGroupVisibility(state)
     SetEllesmereChatLineFade(state)
-    SetEllesmereTooltipAnchor(state)
     EnsureVisibilityDB().allHidden = state == true
 end
 
 local function GetAllHidden()
     local baseState = GetUnitframes() and GetMouseover() and GetChatBackgroundHidden() and GetCDMFading()
-    return baseState and GetEllesmereSmartPlayer() and GetEllesmerePlayerGroupVisibility() and GetEllesmereChatLineFade() and GetEllesmereTooltipAnchor()
+    return baseState and GetEllesmereSmartPlayer() and GetEllesmerePlayerGroupVisibility() and GetEllesmereChatLineFade()
 end
 
 function addonTable.ApplyOakInstallerVisibilityTweaks(options)
@@ -2830,7 +2791,14 @@ end
 
 function addonTable.ApplyOakInstallerRoundedBorders(options)
     options = type(options) == "table" and options or {}
-    if options.all ~= nil then SetAllRoundedBorders(options.all) end
+    if options.all ~= nil then
+        EnsureVisibilityDB().roundIcons = options.all == true
+        SetAllRoundedBorders(options.all)
+    end
+end
+
+function addonTable.GetOakInstallerRoundedBorders()
+    return GetAllRoundedBorders() and true or false
 end
 
 function addonTable.ApplyOakFirstInstallDefaults()
@@ -2856,189 +2824,164 @@ function addonTable.ApplyOakFirstInstallDefaults()
     end
 end
 
-function addonTable.ApplyOakVisibilityDefaults()
-    SetAllHidden(true)
-    if addonTable.IsForever then SetMouseover(false) end
-    addonTable.ApplyOakFirstInstallDefaults()
-    SetAllRoundedBorders(true)
+-- What the installer's visibility options are set to now, in the shape
+-- ApplyOakInstallerVisibilityTweaks takes.
+function addonTable.GetOakInstallerVisibility()
+    return {
+        unitFrames = GetUnitframes(),
+        showPlayerInGroup = GetEllesmerePlayerGroupVisibility(),
+        actionBars = GetMouseover(),
+        cdm = GetCDMFading(),
+        chat = GetChatBackgroundHidden(),
+        chatLineFade = GetEllesmereChatLineFade(),
+        disableChatFade = GetEllesmereDisableChatFade(),
+    }
+end
+
+-- WoW's own setting, saved for each character. The choice is also kept for the
+-- account, so setting up an alt can use it.
+function addonTable.GetOakAutoAddSpells()
+    return C_CVar.GetCVar("AutoPushSpellToActionBar") == "1"
+end
+
+function addonTable.SetOakAutoAddSpells(on)
+    OakUI_DB.autoAddSpells = on == true
+    C_CVar.SetCVar("AutoPushSpellToActionBar", on and "1" or "0")
 end
 
 -- ==========================================
--- BUILD THE UI PAGE
+-- TWEAK LIST
 -- ==========================================
-function addonTable.BuildVisibilityUI(parentFrame)
-    local Title = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    Title:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", 15, -16)
-    Title:SetJustifyH("LEFT")
-    Title:SetText(cWrap .. "Visibility/Tweaks|r")
+-- One entry per row on the Tweaks page. tag says where the setting lives:
+--   "oak"   OakUI does this itself and EllesmereUI has nothing like it
+--   "both"  OakUI does this itself, and EllesmereUI has its own version
+--   "eui"   a shortcut that changes EllesmereUI's own settings
+--   "wow"   a shortcut that changes one of WoW's own settings
+local tweaks
+function addonTable.GetOakTweaks()
+    if tweaks then return tweaks end
+    tweaks = {}
+    local retail = not addonTable.IsForever
 
-    local Desc = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    Desc:SetPoint("TOPLEFT", Title, "BOTTOMLEFT", 0, -6)
-    Desc:SetPoint("TOPRIGHT", parentFrame, "TOPRIGHT", -15, -10)
-    Desc:SetFontObject("GameFontHighlightSmall")
-    Desc:SetJustifyH("LEFT")
-    Desc:SetText("Tune OakUI's Ellesmere visibility and fade behavior.")
-
-    local checkboxes = {}
-    local function AddTooltip(frame, title, tooltip)
-        if not tooltip or tooltip == "" then return end
-        frame:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(title, 1, 0.82, 0, 1, true)
-            GameTooltip:AddLine(tooltip, 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        frame:SetScript("OnLeave", function()
-            GameTooltip:Hide()
-        end)
+    local tab
+    local function Toggle(tag, title, desc, get, set, reload)
+        tweaks[#tweaks + 1] = { tab = tab, tag = tag, title = title, desc = desc, get = get, set = set, reload = reload }
+    end
+    local function Slider(tag, title, desc, low, high, step, format, get, set, reload)
+        tweaks[#tweaks + 1] = {
+            tab = tab, tag = tag, title = title, desc = desc, get = get, set = set, reload = reload,
+            low = low, high = high, step = step, format = format,
+        }
+    end
+    local function Special(kind, title)
+        tweaks[#tweaks + 1] = { tab = tab, kind = kind, title = title, desc = "" }
+    end
+    local function Filter(key, title, desc)
+        Toggle("oak", title, desc,
+            function() return OakUI_DB.chatFilters[key] == true end,
+            function(on) OakUI_DB.chatFilters[key] = on end)
     end
 
-    local function AddOption(text, updateFunc, getStateFunc, tooltip, x, y, width, requiresReload)
-        local afterUpdate
-        if requiresReload then
-            afterUpdate = function()
-                if addonTable.ShowReloadPrompt then
-                    addonTable.ShowReloadPrompt("A UI reload is required to finish applying this Ellesmere visibility change.")
-                end
-            end
-        end
-        local cb, lbl = MakeVisibilityCheckbox(parentFrame, cWrap .. text .. "|r", updateFunc, getStateFunc, afterUpdate)
-        cb:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", x, y)
-        lbl:SetFontObject("GameFontHighlightSmall")
-        lbl:SetWidth((width or 215) - 32)
-        lbl:SetJustifyH("LEFT")
-        if lbl.SetWordWrap then lbl:SetWordWrap(false) end
-        AddTooltip(cb, text, tooltip)
-        AddTooltip(lbl, text, tooltip)
-        table.insert(checkboxes, cb)
-        return cb
+    tab = "Visibility"
+    Toggle("eui", "Hide everything until needed", "Turns on all the hiding options on this page, plus Hide chat background and Fade chat lines.",
+        GetAllHidden, SetAllHidden, true)
+    Toggle("eui", "Hide unit frames", "Your frame and your pet's appear when you have a target. Off means always shown.", GetUnitframes, SetUnitframes, true)
+    Toggle("eui", "Show player when hurt", "Brings your frame back when you lose health.", GetEllesmereSmartPlayer, SetEllesmereSmartPlayer)
+    Toggle("eui", "Show player in a group", "Keeps your frame up in a party or raid.", GetEllesmerePlayerGroupVisibility, SetEllesmerePlayerGroupVisibility)
+    Toggle("eui", "Hide action bars", "They appear when your mouse is over them. Off means always shown.", GetMouseover, SetMouseover, true)
+    Toggle("wow", "Auto add spells to action bars", "WoW puts new spells on your bars as you learn them. This is for this character only.",
+        addonTable.GetOakAutoAddSpells, addonTable.SetOakAutoAddSpells)
+    if retail then
+        Toggle("eui", "Hide cooldowns and resources", "The cooldown and resource bars appear when you have a target.", GetCDMFading, SetCDMFading)
+    else
+        Toggle("eui", "Hide resource bars", "They appear when you have a target.", GetCDMFading, SetCDMFading)
+    end
+    Toggle("both", "Hide error messages", "Hides red text such as \"Not enough mana\". Important ones, like a full bag, still show.",
+        GetErrorMessagesHidden, SetErrorMessagesHidden)
+    if IsWMarkerAvailable() then
+        Toggle("oak", "Fade wMarker", "wMarker fades until your mouse is over it.", GetWMarkerMouseoverFade, SetWMarkerMouseoverFade)
+        Slider("oak", "wMarker faded opacity", "How visible it stays while faded.", 0, 1, 0.05,
+            function(value) return math.floor(value * 100 + 0.5) .. "%" end, GetWMarkerFadedAlpha, SetWMarkerFadedAlpha)
+    end
+    Toggle("oak", "Hide the OakUI minimap button", "You can still open OakUI by typing /oak.",
+        addonTable.IsMinimapButtonHidden, addonTable.SetMinimapButtonHidden)
+
+    tab = "Chat"
+    Special("chat", "Chat windows: loot window, loot tab or default")
+    Toggle("eui", "Hide chat background", "Leaves only the text.", GetChatBackgroundHidden, SetChatBackgroundHidden, true)
+    Toggle("oak", "Fade chat lines", "Each line fades on its own. EllesmereUI can only fade the whole window. Off means no fading.",
+        GetEllesmereChatLineFade, SetEllesmereChatLineFade)
+    Slider("eui", "Fade delay", "How long chat stays before it starts to fade.", 1, 120, 1,
+        function(value) return math.floor(value + 0.5) .. "s" end, addonTable.GetOakChatLineFadeDelay, addonTable.SetOakChatLineFadeDelay)
+    Toggle("eui", "Never fade chat", "Turns off both kinds of fading. Off gives EllesmereUI's own fade back.", GetEllesmereDisableChatFade, SetEllesmereDisableChatFade)
+    Filter("loot", "Shorten loot and currency", "\"You receive loot: [Item]\" becomes \"Loot: [Item]\".")
+    Filter("money", "Shorten money", "Shows only the coins you picked up.")
+    Filter("experience", "Shorten experience", "Shows the amount and where it came from.")
+    Filter("reputation", "Shorten reputation", "Shows the amount and the faction.")
+    Filter("quests", "Shorten quest messages", "Shows Accepted or Complete and the quest name.")
+    Filter("achievements", "Shorten achievements", "Shows who earned what on one short line.")
+    Filter("collections", "Shorten collections", "For new appearances, mounts, toys, pets and heirlooms.")
+    Filter("status", "Shorten away messages", "For your own AFK and DND changes.")
+
+    tab = "Borders"
+    Toggle("eui", "Round everything", retail and "Turns on every option on this page except Chat windows. Boss mods, the Kick Tracker and dragon riding are drawn by OakUI."
+        or "Turns on every option on this page except Chat windows. The threat meter is drawn by OakUI.", GetAllRoundedBorders, function(on)
+            SetAllRoundedBorders(on)
+            SetRoundedIcons(on)
+        end, true)
+    Slider("eui", "Corner radius", "Used by every rounded option here. 0 is square.", 0, 16, 1,
+        function(value) return math.floor(value + 0.5) .. "" end, addonTable.GetOakCornerRadius, SetCornerRadius, true)
+    Special("corners", "Corner radius preview")
+    Toggle("eui", "Unit, raid and resource frames", "Solid, glow and shadow styles are kept.", GetEllesmereRoundThinBorders, SetEllesmereRoundThinBorders)
+    Toggle("eui", "Boss frames", "Rounds these without the option above.", GetBossFrameRoundThinBorders, SetBossFrameRoundThinBorders)
+    Toggle("eui", "Cast bars", "On unit frames and the resource bars.", GetCastBarRoundThinBorders, SetCastBarRoundThinBorders)
+    Toggle("eui", "Nameplates", "Includes their cast bars. Turns off Wrap Border Around Castbar.", GetNameplateRoundThinBorders, SetNameplateRoundThinBorders)
+    Toggle("eui", "Damage meters", "Rounds the rows and the windows.", GetDamageMeterRoundThinBorders, SetDamageMeterRoundThinBorders)
+    Toggle("eui", "Icons", "Action bars, cooldowns, buffs and debuffs. The same as Corner Radius under Icons in EllesmereUI's Appearance settings.", GetRoundedIcons, SetRoundedIcons)
+    Toggle("eui", "Tracking bars", "Turning this off restores their earlier border style.", GetTrackingBarRoundThinBorders, SetTrackingBarRoundThinBorders)
+    if retail then
+        Toggle("oak", "Boss mod timers", "For DBM and BigWigs bars.", GetBossModRoundThinBorders, SetBossModRoundThinBorders)
+        Toggle("oak", "Kick Tracker bars", "EllesmereUI's own Kick Tracker, which has no corner setting.", addonTable.GetOakInterruptCorners, addonTable.SetOakInterruptCorners)
+        Toggle("both", "Dragon riding bars", "OakUI's own thin border. Turn it off to use EllesmereUI's Skyriding corner setting instead.",
+            addonTable.GetOakRoundThinDragonRidingBorders, addonTable.SetOakRoundThinDragonRidingBorders)
+    end
+    if not retail then
+        Toggle("oak", "Threat meter", "Rounds the rows and the window. EllesmereUI has no corner setting for it.",
+            addonTable.GetOakThreatMeterCorners, addonTable.SetOakThreatMeterCorners)
+    end
+    Toggle("both", "Chat windows", "OakUI's own thin border. Turn it off to use EllesmereUI's chat corner setting instead.",
+        addonTable.GetOakRoundThinChatBorders, addonTable.SetOakRoundThinChatBorders)
+
+    if retail then
+        tab = "Dungeons"
+        Toggle("oak", "Keep DBM bars above the target", "Holds DBM's large bars over the target frame. Turn it off to move them in DBM.",
+            addonTable.GetOakDBMHugeBarAnchoringEnabled, addonTable.SetOakDBMHugeBarAnchoringEnabled)
+        Toggle("oak", "Keep dragon riding bars attached", "Holds them on the class resource bar. Turn it off to move them in EllesmereUI.",
+            addonTable.GetOakDragonRidingAnchoringEnabled, addonTable.SetOakDragonRidingAnchoringEnabled)
+        Toggle("oak", "Enemy forces on nameplates", "Shows each enemy's Mythic+ percentage. EllesmereUI only shows the total.",
+            addonTable.GetOakEllesmereMythicForcesEnabled, addonTable.SetOakEllesmereMythicForcesEnabled)
+        local function Whole(value) return math.floor(value + 0.5) .. "" end
+        Slider("oak", "Enemy forces size", "Text size on the nameplate.", 6, 24, 1, Whole,
+            addonTable.GetOakEllesmereMythicForcesSize, addonTable.SetOakEllesmereMythicForcesSize)
+        Slider("oak", "Enemy forces left or right", "Distance from its normal spot.", -125, 125, 1, Whole,
+            addonTable.GetOakEllesmereMythicForcesXOffset, addonTable.SetOakEllesmereMythicForcesXOffset)
+        Slider("oak", "Enemy forces up or down", "Distance from its normal spot.", -125, 125, 1, Whole,
+            addonTable.GetOakEllesmereMythicForcesYOffset, addonTable.SetOakEllesmereMythicForcesYOffset)
+        Toggle("oak", "Show an enemy forces example", "Puts 75% on a nearby enemy's nameplate so you can place the text.",
+            addonTable.GetOakEllesmereMythicForcesPreview, addonTable.SetOakEllesmereMythicForcesPreview)
     end
 
-    local function AddSlider(text, updateFunc, getValueFunc, tooltip, x, y, width, minValue, maxValue, valueStep, valueSuffix, displayScale)
-        minValue = tonumber(minValue) or 0
-        maxValue = tonumber(maxValue) or 1
-        valueStep = tonumber(valueStep) or 0.05
-        valueSuffix = valueSuffix or "%"
-        displayScale = tonumber(displayScale) or 1
-        local label = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        label:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", x, y)
-        label:SetText(cWrap .. text .. "|r")
-
-        local valueLabel = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        valueLabel:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", x + (width or 215) - 32, y)
-        valueLabel:SetJustifyH("RIGHT")
-
-        local slider = CreateFrame("Slider", nil, parentFrame, "OptionsSliderTemplate")
-        slider:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", x, y - 18)
-        slider:SetWidth(width or 215)
-        slider:SetHeight(16)
-        slider:SetMinMaxValues(minValue, maxValue)
-        slider:SetValueStep(valueStep)
-        slider:SetObeyStepOnDrag(true)
-        slider:SetValue(getValueFunc())
-        if slider.Low then slider.Low:SetText(tostring(math.floor(minValue * displayScale + 0.5)) .. valueSuffix) end
-        if slider.High then slider.High:SetText(tostring(math.floor(maxValue * displayScale + 0.5)) .. valueSuffix) end
-        if slider.Text then slider.Text:SetText("") end
-
-        local function RefreshValueLabel(value)
-            local displayValue = math.floor((value or minValue) * displayScale + 0.5)
-            valueLabel:SetText(tostring(displayValue) .. valueSuffix)
+    if addonTable.CanSyncOakRoles() then
+        tab = "Profiles"
+        Toggle("eui", "Keep Tank/DPS and Healer the same", "Copies the settings of the profile you are using to the other one now, and keeps them matched. Party and raid frames, positions, sizes and cooldown spells stay separate.",
+            addonTable.GetOakRoleSync, addonTable.SetOakRoleSyncFromTweaks, true)
+        if addonTable.IsForever then
+            Toggle("oak", "Switch with my talents", "Uses your Healer profile when you change to your healing talents, and your Tank/DPS profile when you change back.",
+                addonTable.GetOakFollowTalents, addonTable.SetOakFollowTalents)
+            Special("healset", "Healing talents")
         end
-
-        slider:SetScript("OnValueChanged", function(self, value)
-            RefreshValueLabel(value)
-            updateFunc(value)
-        end)
-        RefreshValueLabel(getValueFunc())
-        AddTooltip(slider, text, tooltip)
-        AddTooltip(label, text, tooltip)
-        return slider
     end
-
-    local function AddSection(text, x, y, width)
-        local section = parentFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        section:SetPoint("TOPLEFT", parentFrame, "TOPLEFT", x, y)
-        section:SetWidth(width or 465)
-        section:SetJustifyH("LEFT")
-        section:SetText(cWrap .. text .. "|r")
-        return section
-    end
-
-    local leftX, rightX = 15, 255
-        local colWidth = 225
-        local rowGap = -30
-        local roundedRowGap = -26
-
-        AddOption("Apply All", SetAllHidden, GetAllHidden, nil, 300, -23, 150, true)
-
-        AddSection("Visibility", leftX, -78)
-        AddOption("Hide Unit Frames", SetUnitframes, GetUnitframes, "Hides Player/Pet without a target. Smart Player controls EllesmereUI's native Player health reveal separately. Disabling this sets Player/Pet Visibility to Always. Requires a UI reload to finish applying.", leftX, -98, colWidth, true)
-        AddOption("Hide Cooldown Manager", SetCDMFading, GetCDMFading, addonTable.IsForever
-            and "Toggles Ellesmere's Resource Bars between Always and Hide without Target."
-            or "Toggles Ellesmere's Cooldown Manager and Resource Bars Visibility Options between None and Hide without Target.", rightX, -98, colWidth)
-        AddOption("Hide Action Bars", SetMouseover, GetMouseover, "Toggles Ellesmere's Action Bar Visibility between Always and Mouseover. Requires a UI reload to finish applying.", leftX, -98 + rowGap, colWidth, true)
-        AddOption("Hide Chat", SetChatBackgroundHidden, GetChatBackgroundHidden, "Toggles Ellesmere's Chat Settings to make a transparent background and fade. Requires a UI reload to finish applying.", rightX, -98 + rowGap, colWidth, true)
-        AddOption("Chat Line Fade", SetEllesmereChatLineFade, GetEllesmereChatLineFade, "Uses Blizzard's per-line fading to hide chat lines instead of Ellesmere's entire chat fade.", leftX, -98 + rowGap * 2, colWidth)
-        AddSlider("Chat Line Fade Delay", addonTable.SetOakChatLineFadeDelay, addonTable.GetOakChatLineFadeDelay, "Controls how long each chat line stays visible before it begins fading. This adjusts EUI's active chat profile delay.", rightX, -158, colWidth, 1, 120, 1, "s")
-        AddOption("Smart Player", SetEllesmereSmartPlayer, GetEllesmereSmartPlayer, "Directly toggles EllesmereUI Unit Frames > Player > Visibility > Show When Health Missing.", leftX, -198, colWidth)
-        AddOption("Hide Error Messages", SetErrorMessagesHidden, GetErrorMessagesHidden, "Suppresses most red UI error text from UIErrorsFrame, useful for GSE macro spam. Important errors like full bags, full quest log, dead player/pet, and LFG boot/teleport messages still show.", rightX, -198, colWidth)
-        AddOption("Disable Chat Fade", SetEllesmereDisableChatFade, GetEllesmereDisableChatFade, "Turns off OakUI chat line fade and sets Ellesmere's Idle Fade Strength to 0 so chat stays visible.", leftX, -228, colWidth)
-
-        AddSection("Tweaks", leftX, -260)
-        AddOption("Show Player In Group", SetEllesmerePlayerGroupVisibility, GetEllesmerePlayerGroupVisibility, "Toggles Ellesmere's Player Visibility conditions for In Raid Group and In Party without changing the other conditions or Match Mode.", leftX, -280, colWidth)
-        if not addonTable.IsForever then
-            AddOption("OakUI DBM Anchoring", addonTable.SetOakDBMHugeBarAnchoringEnabled, addonTable.GetOakDBMHugeBarAnchoringEnabled, "Keeps OakUI's DBM Large bars positioned above the target frame. Turn this off to customize DBM's own bar position without OakUI reapplying it.", rightX, -280, colWidth)
-            AddOption("OakUI Dragon Riding Anchoring", addonTable.SetOakDragonRidingAnchoringEnabled, addonTable.GetOakDragonRidingAnchoringEnabled, "Keeps Dragon Riding attached to the Class Resource bar even if EUI misses the saved anchor. Turn this off to customize Dragon Riding's position through EUI.", leftX, -310, colWidth)
-            local mplusForcesCheckbox = AddOption("M+ Enemy Forces", addonTable.SetOakEllesmereMythicForcesEnabled, addonTable.GetOakEllesmereMythicForcesEnabled, "OakUI-only: shows each enemy's Mythic+ forces percentage in OakUI's nameplate font to the right of the enemy cast bar. The default text size is 15; use the resize icon for Size and X/Y offset controls. It is active only inside an active Mythic+ key.", leftX, -340, colWidth)
-            if addonTable.BuildOakEllesmereMythicForcesCog then
-                addonTable.BuildOakEllesmereMythicForcesCog(parentFrame, mplusForcesCheckbox)
-            end
-        end
-        if IsWMarkerAvailable() then
-            AddOption("wMarker Mouseover Fade", SetWMarkerMouseoverFade, GetWMarkerMouseoverFade, "Fades wMarker when the mouse is away and restores its normal alpha when you move over it.", rightX, -310, colWidth)
-            AddSlider("wMarker Faded Opacity", SetWMarkerFadedAlpha, GetWMarkerFadedAlpha, "Controls how visible wMarker remains while the mouse is away. 0% is invisible; 100% disables the visual fade.", rightX, -338, colWidth, 0, 1, 0.05, "%", 100)
-        end
-        AddSection("Rounded Borders", leftX, -364)
-        AddOption("All Rounded Borders", SetAllRoundedBorders, GetAllRoundedBorders, "Toggles the rounded-border options used by OakUI default installs. Chat Windows and legacy Blizzi Interrupts remain separate opt-ins.", leftX, -386, colWidth)
-        if not addonTable.IsForever then
-            AddOption("Blizzi Interrupts", SetBlizziRoundThinBorders, GetBlizziRoundThinBorders, "Applies the OakUI round thin renderer to Blizzi Party Tools interrupt bars. Turning it off immediately falls back to Blizzi's own border settings.", rightX, -386, colWidth)
-        end
-        AddOption("EUI Frames/Bars", SetEllesmereRoundThinBorders, GetEllesmereRoundThinBorders, "Uses EUI native Corner Radius for Resource Bars, Unit Frames, and Raid/Party Frames. Solid, Glow, and Shadow styles are preserved.", leftX, -386 + roundedRowGap, colWidth)
-        AddOption("Damage Meters", SetDamageMeterRoundThinBorders, GetDamageMeterRoundThinBorders, "Sets EUI native Corner Radius on Damage Meter rows and windows. Turning it off makes the corners square.", rightX, -386 + roundedRowGap, colWidth)
-        AddOption("Cast Bars", SetCastBarRoundThinBorders, GetCastBarRoundThinBorders, "Sets EUI native Corner Radius on unit-frame and resource cast bars. Solid, Glow, and Shadow styles are preserved.", leftX, -386 + roundedRowGap * 2, colWidth)
-        AddOption("Boss Frames", SetBossFrameRoundThinBorders, GetBossFrameRoundThinBorders, "Sets EUI native Corner Radius on boss frames without enabling the full EUI Frames/Bars option.", rightX, -386 + roundedRowGap * 2, colWidth)
-        AddOption("Nameplates", SetNameplateRoundThinBorders, GetNameplateRoundThinBorders, "Uses EUI native Corner Radius for nameplates, including their cast bars on supported EUI versions. Disables Wrap Border Around Castbar while enabled.", leftX, -386 + roundedRowGap * 3, colWidth)
-        if not addonTable.IsForever then
-            AddOption("Boss Mods", SetBossModRoundThinBorders, GetBossModRoundThinBorders, "Applies removable OakUI very thin rounded borders to live DBM and BigWigs timer bars.", rightX, -386 + roundedRowGap * 3, colWidth)
-        end
-        AddOption("Tracking Bars", SetTrackingBarRoundThinBorders, GetTrackingBarRoundThinBorders, "Sets EUI native Corner Radius on Tracking Bars. Turning it off restores their previous border style and makes the corners square.", leftX, -386 + roundedRowGap * 4, colWidth)
-        if not addonTable.IsForever then
-            AddOption("Dragon Riding", addonTable.SetOakRoundThinDragonRidingBorders, addonTable.GetOakRoundThinDragonRidingBorders, "Applies the OakUI very thin rounded border to Ellesmere's Dragon Riding bar cluster. The border follows the bars when EUI rebuilds or reanchors them.", rightX, -386 + roundedRowGap * 4, colWidth)
-        end
-        AddOption("Chat Windows", addonTable.SetOakRoundThinChatBorders, addonTable.GetOakRoundThinChatBorders, "Opt-in: applies the OakUI very thin rounded border to Blizzard chat windows. This is independent of Hide Chat and is disabled by default. The change applies immediately.", leftX, -386 + roundedRowGap * 5, colWidth)
-        if not addonTable.IsForever then
-            AddOption("EUI Interrupts", addonTable.SetOakInterruptCorners, addonTable.GetOakInterruptCorners, "Uses EUI's native rounded renderer and OakUI's shared Corner Radius for Interrupt Tracker bars. Turning it off restores EUI's own borders.", rightX, -386 + roundedRowGap * 5, colWidth)
-        end
-
-        local radiusPreview = addonTable.CreateOakCornerPreview(parentFrame, rightX, -548, colWidth)
-        AddSlider("Corner Radius", function(value)
-            radiusPreview:UpdateRadius(value)
-            addonTable.SetOakCornerRadius(value, true)
-        end, addonTable.GetOakCornerRadius, "Sets the radius for all enabled rounded-border elements. 0 gives square corners. Requires a reload; small bars clamp to fit.", leftX, -548, colWidth, 0, 16, 1, "")
-
-        parentFrame.UpdateVisibilityCheckboxes = function()
-            for _, cb in ipairs(checkboxes) do cb:UpdateState() end
-        end
-        addonTable.RefreshVisibilityCheckboxes = function()
-            if parentFrame:IsShown() then
-                parentFrame:UpdateVisibilityCheckboxes()
-            end
-        end
-
-        parentFrame:UpdateVisibilityCheckboxes()
-    parentFrame:SetScript("OnShow", function(self)
-        self:UpdateVisibilityCheckboxes()
-    end)
+    return tweaks
 end
 
 -- Repair only OakUI imports, once per profile; later user choices stay intact.
@@ -3090,6 +3033,7 @@ CleanupFrame:SetScript("OnEvent", function(self)
         MigrateForeverGamepadHiding()
         MigrateLegacyHealthVisibilityToEllesmere()
         addonTable.ApplyOakInterruptCornersIfEnabled()
+        addonTable.ApplyOakThreatMeterCorners()
         if addonTable.ApplyOakDamageMeterRowLayout then
             pcall(addonTable.ApplyOakDamageMeterRowLayout)
         end
@@ -3123,13 +3067,7 @@ CleanupFrame:SetScript("OnEvent", function(self)
         if addonTable.ApplyOakRoundThinChatBordersIfEnabled then
             pcall(addonTable.ApplyOakRoundThinChatBordersIfEnabled)
         end
-        local visibility = EnsureVisibilityDB()
-        if visibility.chatBackgroundHidden ~= nil then
-            pcall(SetChatBackgroundHidden, visibility.chatBackgroundHidden)
-        end
-        if addonTable.ApplyOakRoundThinBlizziInterruptsIfEnabled then
-            pcall(addonTable.ApplyOakRoundThinBlizziInterruptsIfEnabled)
-        end
+        pcall(ReleaseOldChatOverride)
         if addonTable.ApplyOakErrorMessageVisibility then
             pcall(addonTable.ApplyOakErrorMessageVisibility)
         end

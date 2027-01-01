@@ -23,9 +23,18 @@ local function GetInstallCharacters()
     return OakUI_DB.install.characters
 end
 
+-- Saved install state for this character. Nil when there is none, unless asked
+-- to create it.
+function addonTable.GetOakCharacterState(create)
+    local characters = GetInstallCharacters()
+    local key = GetCharacterKey()
+    if not characters[key] and create then characters[key] = {} end
+    return characters[key]
+end
+
 local function IsAddonLoaded(folder)
     if addonTable.IsForever and (folder == "DBM-Core" or folder == "BigWigs"
-        or folder == "BliZzi_Interrupts" or folder == "wMarker") then return false end
+        or folder == "wMarker") then return false end
     if C_AddOns and C_AddOns.IsAddOnLoaded then
         return C_AddOns.IsAddOnLoaded(folder)
     end
@@ -54,15 +63,6 @@ local function GetBigWigsProfile()
     return type(profileKeys) == "table" and TrimText(profileKeys[GetAceCharacterKey()]) or ""
 end
 
-local function GetBlizziProfile()
-    local profiles = _G.BIT and _G.BIT.Profiles
-    if profiles and type(profiles.GetActiveName) == "function" then
-        local ok, profileName = pcall(profiles.GetActiveName, profiles)
-        if ok then return TrimText(profileName) end
-    end
-    return type(_G.BliZziInterruptsSavedVars) == "table" and TrimText(_G.BliZziInterruptsSavedVars.activeProfile) or ""
-end
-
 local function GetWMarkerProfile()
     local db = _G.wMarkerAce and _G.wMarkerAce.db
     if db and type(db.GetCurrentProfile) == "function" then
@@ -80,7 +80,6 @@ local function CopySnapshot(snapshot)
         editMode = TrimText(snapshot.editMode),
         bigWigs = TrimText(snapshot.bigWigs),
         dbm = TrimText(snapshot.dbm),
-        blizzi = TrimText(snapshot.blizzi),
         wmarker = TrimText(snapshot.wmarker),
         capturedAt = tonumber(snapshot.capturedAt) or 0,
     }
@@ -155,13 +154,6 @@ local function GetDBMProfileNames()
             end
         end
     end
-    return SortProfileNames(names)
-end
-
-local function GetBlizziProfileNames()
-    local names, seen = {}, {}
-    local saved = type(_G.BliZziInterruptsSavedVars) == "table" and _G.BliZziInterruptsSavedVars
-    AddProfileMapKeys(names, seen, saved and saved.profiles)
     return SortProfileNames(names)
 end
 
@@ -261,13 +253,12 @@ local function BuildDetectedProfileEntries()
         ellesmere = GetEllesmereProfileNames(),
         bigWigs = GetBigWigsProfileNames(),
         dbm = GetDBMProfileNames(),
-        blizzi = GetBlizziProfileNames(),
         wmarker = GetWMarkerProfileNames(),
         editMode = GetEditModeLayoutNames(),
     }
 
     local candidates, candidateSeen = {}, {}
-    for _, key in ipairs({ "ellesmere", "bigWigs", "dbm", "blizzi", "wmarker" }) do
+    for _, key in ipairs({ "ellesmere", "bigWigs", "dbm", "wmarker" }) do
         for _, profileName in ipairs(profiles[key]) do
             if key == "ellesmere" or GetRoleHint(profileName) then
                 AddProfileName(candidates, candidateSeen, profileName)
@@ -284,12 +275,11 @@ local function BuildDetectedProfileEntries()
                 or (addonTable.IsForever and addonTable.GetActiveEditModeLayoutName and addonTable.GetActiveEditModeLayoutName()) or "",
             bigWigs = FindBestProfileName(candidate, profiles.bigWigs) or "",
             dbm = FindBestProfileName(candidate, profiles.dbm) or "",
-            blizzi = FindBestProfileName(candidate, profiles.blizzi) or "",
             wmarker = FindBestProfileName(candidate, profiles.wmarker) or "",
             capturedAt = 0,
         }
         if snapshot.ellesmere ~= "" and snapshot.editMode ~= "" then
-            local signature = table.concat({ snapshot.ellesmere, snapshot.editMode, snapshot.bigWigs, snapshot.dbm, snapshot.blizzi, snapshot.wmarker }, "\031")
+            local signature = table.concat({ snapshot.ellesmere, snapshot.editMode, snapshot.bigWigs, snapshot.dbm, snapshot.wmarker }, "\031")
             if not snapshotSeen[signature] then
                 snapshotSeen[signature] = true
                 local key = "detected:" .. tostring(#entries + 1)
@@ -318,7 +308,6 @@ function addonTable.CaptureCurrentOakProfileSnapshot()
         editMode = addonTable.GetActiveEditModeLayoutName and TrimText(addonTable.GetActiveEditModeLayoutName()) or "",
         bigWigs = GetBigWigsProfile(),
         dbm = TrimText(_G.DBM_UsedProfile),
-        blizzi = GetBlizziProfile(),
         wmarker = GetWMarkerProfile(),
         capturedAt = time and time() or 0,
     }
@@ -339,7 +328,6 @@ GetSnapshotSummary = function(snapshot)
     Add("Edit Mode", snapshot.editMode)
     Add("BigWigs", snapshot.bigWigs)
     Add("DBM", snapshot.dbm)
-    Add("Blizzi", snapshot.blizzi)
     Add("wMarker", snapshot.wmarker)
     return table.concat(values, "\n")
 end
@@ -460,26 +448,6 @@ local function ApplyDBM(profileName, applied, skipped)
     AddApplied(applied, "DBM")
 end
 
-local function ApplyBlizzi(profileName, applied, skipped)
-    if profileName == "" or not IsAddonLoaded("BliZzi_Interrupts") then return end
-    local saved = _G.BliZziInterruptsSavedVars
-    if not ProfileExists(type(saved) == "table" and saved.profiles, profileName) then
-        AddSkipped(skipped, "Blizzi", profileName)
-        return
-    end
-    local profiles = _G.BIT and _G.BIT.Profiles
-    if profiles and type(profiles.Switch) == "function" then
-        local ok, switched = pcall(profiles.Switch, profiles, profileName)
-        if not ok or switched == false then
-            AddSkipped(skipped, "Blizzi", profileName)
-            return
-        end
-    else
-        saved.activeProfile = profileName
-    end
-    AddApplied(applied, "Blizzi")
-end
-
 local function ApplyWMarker(profileName, applied, skipped)
     if profileName == "" or not IsAddonLoaded("wMarker") then return end
     local db = _G.wMarkerAce and _G.wMarkerAce.db
@@ -490,22 +458,6 @@ local function ApplyWMarker(profileName, applied, skipped)
     end
     local ok = pcall(db.SetProfile, db, profileName)
     if ok then AddApplied(applied, "wMarker") else AddSkipped(skipped, "wMarker", profileName) end
-end
-
-local function ApplyChatLayout(applied)
-    local apply = addonTable.ScheduleChatWindowsAfterEllesmereProfile or addonTable.SetupChatWindows
-    if type(apply) ~= "function" then return false end
-
-    local ok, result = pcall(apply, true)
-    if not ok or result ~= true then return false end
-
-    if addonTable.MarkOakChatGeometryAfterReload then
-        addonTable.MarkOakChatGeometryAfterReload()
-    elseif addonTable.MarkOakChatLayoutAfterReload then
-        addonTable.MarkOakChatLayoutAfterReload()
-    end
-    AddApplied(applied, "Chat Layout")
-    return true
 end
 
 function addonTable.ApplyOakAltSetup(sourceKey, options)
@@ -541,13 +493,17 @@ function addonTable.ApplyOakAltSetup(sourceKey, options)
 
     ApplyBigWigs(snapshot.bigWigs, applied, skipped)
     ApplyDBM(snapshot.dbm, applied, skipped)
-    ApplyBlizzi(snapshot.blizzi, applied, skipped)
     ApplyWMarker(snapshot.wmarker, applied, skipped)
 
-    local chatLayoutFailed = options.chatLayout == true and not ApplyChatLayout(applied)
+    if OakUI_DB.autoAddSpells ~= nil then addonTable.SetOakAutoAddSpells(OakUI_DB.autoAddSpells) end
 
-    local currentKey = GetCharacterKey()
-    local state = characters[currentKey] or {}
+    local chatError
+    if options.chatMode then
+        local chatApplied, reason = addonTable.ApplyOakChatChoice(options.chatMode)
+        if chatApplied then AddApplied(applied, "Chat") else chatError = reason end
+    end
+
+    local state = addonTable.GetOakCharacterState(true)
     local now = time and time() or 0
     state.seen = true
     state.seenVersion = addonTable.Profiles and addonTable.Profiles.VERSION or "Unknown"
@@ -564,23 +520,14 @@ function addonTable.ApplyOakAltSetup(sourceKey, options)
     end
     snapshot.capturedAt = state.time
     state.profileSnapshot = snapshot
-    characters[currentKey] = state
+    addonTable.MarkEllesmereCDMRepopulateAfterReload()
 
-    local cdmRepopulateQueued = false
-    if addonTable.MarkEllesmereCDMRepopulateAfterReload then
-        addonTable.MarkEllesmereCDMRepopulateAfterReload()
-        cdmRepopulateQueued = true
-    end
-
-    local message = "Applied existing profiles for: " .. table.concat(applied, ", ") .. "."
+    local message = "Ready: " .. table.concat(applied, ", ") .. "."
     if #skipped > 0 then
-        message = message .. "\nSkipped unavailable optional profiles: " .. table.concat(skipped, ", ") .. "."
+        message = message .. "\nNot found, so skipped: " .. table.concat(skipped, ", ") .. "."
     end
-    if chatLayoutFailed then
-        message = message .. "\nThe chat layout could not be applied. Try Apply Chat Layout from Chat Cleaning after reload."
-    end
-    if cdmRepopulateQueued then
-        message = message .. "\nAfter reload, OakUI will open the Ellesmere CDM repopulate confirmation."
+    if chatError then
+        message = message .. "\nChat was not changed: " .. tostring(chatError) .. " You can try again from Tweaks, Chat."
     end
     return true, message
 end

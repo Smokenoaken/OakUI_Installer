@@ -1,8 +1,16 @@
-local addonName, addonTable = ...
+local _, addonTable = ...
 
 -- ==========================================
--- FEATURE: AUTO-SETUP CHAT WINDOWS
+-- OAKUI CHAT SETUP
 -- ==========================================
+-- Each character picks one of three setups:
+--   "window"   General and Trade tabs, with Loot in its own window above them
+--   "tab"      General, Loot and Trade as tabs in one window
+--   "default"  WoW's own chat windows, left alone
+--
+-- FCF_* functions are never hooked here. A hook on any of them taints the chat
+-- dock, which breaks whisper windows and tab menus. The Loot window is checked
+-- after the events that can move it instead, and only moved when it is off.
 local OAK_LOOT_GROUPS = {
     "COMBAT_XP_GAIN", "COMBAT_HONOR_GAIN", "COMBAT_FACTION_CHANGE", "SKILL",
     "LOOT", "CURRENCY", "MONEY", "COMBAT_MISC_INFO", "SYSTEM", "PET_BATTLE_INFO",
@@ -36,8 +44,9 @@ local OAK_GENERAL_WIDTH = 520
 local OAK_GENERAL_HEIGHT = 180
 local OAK_EDITBOX_BELOW_FRAME_OFFSET = 8
 local OAK_EDITBOX_HEIGHT = 23
-local OAK_LOOT_BASE_GAP = OAK_EDITBOX_BELOW_FRAME_OFFSET + OAK_EDITBOX_HEIGHT
-local OAK_LOOT_FLUSH_NUDGE = 5
+local OAK_LOOT_GAP_WITH_INPUT = OAK_EDITBOX_BELOW_FRAME_OFFSET + OAK_EDITBOX_HEIGHT + 5
+-- General's tab strip (24), its panel edge (3) and the Loot panel edge (6).
+local OAK_LOOT_GAP = 33
 local OAK_LOOT_LEFT_INSET_PP = 1
 local OAK_GENERAL_BOTTOM_GAP_PP = 15
 local OAK_GENERAL_BOTTOM_GAP_NATIVE = 19
@@ -215,81 +224,86 @@ local function BuildGeneralChatGeometry(existing)
     }
 end
 
-local function PlaceLootFrameAboveGeneral(lootFrame, generalFrame)
-    if not lootFrame or not generalFrame then
-        return
-    end
-
-    local generalWidth = generalFrame.GetWidth and generalFrame:GetWidth()
-
-    if not generalWidth then
-        return
-    end
-
-    -- In 12.1, FCF_UpdateButtonSide treats an exact left edge (leftDist == 0)
-    -- as the right-side button layout. Keep the Blizzard frame one physical
-    -- pixel inside the edge; EUI's background still provides the visual flush.
-    local left = ScalePhysicalPixels(OAK_LOOT_LEFT_INSET_PP)
-    local bottom = OAK_LOOT_BASE_GAP + OAK_LOOT_FLUSH_NUDGE
-    local width = generalWidth
-    local height = ScaleLayoutLength(OAK_LOOT_HEIGHT)
-
-    BaseClearAllPoints(lootFrame)
-    -- Follow General after EUI/Edit Mode finishes moving it, rather than
-    -- retaining a snapshot of its potentially temporary screen coordinates.
-    BaseSetPoint(lootFrame, "BOTTOMLEFT", generalFrame, "TOPLEFT", left, bottom)
-    BaseSetSize(lootFrame, width, height)
-
-    return true
+local function GetEllesmereChat()
+    local EUI = _G.EllesmereUI
+    local module = EUI and EUI._ModuleNS and EUI._ModuleNS.EllesmereUIChat
+    return module and module.ECHAT, module, EUI
 end
 
-local function DisableLootMinimizeButton(frame)
-    if not frame or not frame.GetName then
-        return
+-- EUI's own look keeps an input strip under every chat window. Its Blizzard and
+-- Forever looks draw that strip as part of the frame art, so those are left as
+-- they are.
+local function CanCloseLootInputStrip()
+    local chat, module, EUI = GetEllesmereChat()
+    return chat and EUI and type(EUI._chatCFD) == "function"
+        and type(chat.ApplyInputPosition) == "function"
+        and type(module.ChatStock) == "function" and not module.ChatStock()
+        and type(module.ChatForever) == "function" and not module.ChatForever()
+        or false
+end
+
+local function NearlyEqual(a, b)
+    return type(a) == "number" and type(b) == "number" and math.abs(a - b) < 0.5
+end
+
+-- Blizzard treats an exact left edge as the right-hand button side, so Loot
+-- sits one physical pixel in from General.
+local function GetLootSlot(generalFrame)
+    return ScalePhysicalPixels(OAK_LOOT_LEFT_INSET_PP),
+        CanCloseLootInputStrip() and OAK_LOOT_GAP or OAK_LOOT_GAP_WITH_INPUT,
+        generalFrame:GetWidth(), ScaleLayoutLength(OAK_LOOT_HEIGHT)
+end
+
+local function GetScreenShare(place)
+    local screenWidth, screenHeight = UIParent:GetSize()
+    local function Share(offset, free)
+        if free <= 0 then return 0 end
+        return math.max(0, math.min(1, offset / free))
     end
+    return Share(place.left, screenWidth - place.width), Share(place.bottom, screenHeight - place.height)
+end
 
-    local name = frame:GetName()
-
-    -- Seed the same left-side state that a user gets by unlocking, nudging the
-    -- frame left, and locking it again. The small inset above keeps Blizzard's
-    -- next button-side recalculation from immediately changing it back.
-    if type(FCF_SetButtonSide) == "function" then
-        pcall(FCF_SetButtonSide, frame, "left", true)
+local function PlaceLootFrame(lootFrame, generalFrame)
+    local relativeTo, relativePoint = generalFrame, "TOPLEFT"
+    local left, bottom, width, height = GetLootSlot(generalFrame)
+    local state = addonTable.GetOakCharacterState()
+    local own = state and state.lootPlace
+    if own then
+        -- The player moved it. The place is kept as a share of the free space,
+        -- so it holds on another resolution or UI scale.
+        local screenWidth, screenHeight = UIParent:GetSize()
+        if not own.x then own.x, own.y = GetScreenShare(own) end
+        relativeTo, relativePoint = UIParent, "BOTTOMLEFT"
+        width, height = math.min(own.width, screenWidth), math.min(own.height, screenHeight)
+        left, bottom = own.x * (screenWidth - width), own.y * (screenHeight - height)
     end
+    if not width then return end
 
-    local buttonFrame = frame.buttonFrame or _G[name .. "ButtonFrame"]
-    if buttonFrame then
-        -- Blizzard can fade/show the parent independently of its child.
-        buttonFrame:SetAlpha(0)
-        buttonFrame:EnableMouse(false)
-        if not buttonFrame._oakLootMinimizeHooked and buttonFrame.HookScript then
-            buttonFrame._oakLootMinimizeHooked = true
-            buttonFrame:HookScript("OnShow", function(self)
-                self:SetAlpha(0)
-                self:EnableMouse(false)
-            end)
+    if lootFrame:GetNumPoints() == 1 then
+        local point, currentTo, currentPoint, x, y = lootFrame:GetPoint(1)
+        if point == "BOTTOMLEFT" and currentTo == relativeTo and currentPoint == relativePoint
+            and NearlyEqual(x, left) and NearlyEqual(y, bottom)
+            and NearlyEqual(lootFrame:GetWidth(), width) and NearlyEqual(lootFrame:GetHeight(), height) then
+            return
         end
     end
 
-    local minimizeButton = buttonFrame and buttonFrame.minimizeButton
-        or _G[name .. "ButtonFrameMinimizeButton"]
-    if not minimizeButton then
-        return
-    end
+    -- Anchored to General unless moved, so Loot follows it when EUI or Edit
+    -- Mode moves it.
+    BaseClearAllPoints(lootFrame)
+    BaseSetPoint(lootFrame, "BOTTOMLEFT", relativeTo, relativePoint, left, bottom)
+    BaseSetSize(lootFrame, width, height)
+end
 
-    -- Loot is intentionally a permanent standalone window. Blizzard's
-    -- minimize button calls FCF_MinimizeFrame, which moves that window into
-    -- the minimized side-tab layout instead of preserving OakUI's placement.
-    minimizeButton:SetAlpha(0)
-    minimizeButton:EnableMouse(false)
-    minimizeButton:Hide()
-    if not minimizeButton._oakLootMinimizeHooked and minimizeButton.HookScript then
-        minimizeButton._oakLootMinimizeHooked = true
-        minimizeButton:HookScript("OnShow", function(self)
-            self:SetAlpha(0)
-            self:EnableMouse(false)
-            self:Hide()
-        end)
+-- Loot is a fixed window, so it has no minimize button. The button's own alpha
+-- and mouse state are never changed by Blizzard, so setting them is enough.
+local function DisableLootMinimizeButton(frame)
+    local buttonFrame = frame.buttonFrame or _G[frame:GetName() .. "ButtonFrame"]
+    local button = buttonFrame and buttonFrame.minimizeButton
+        or _G[frame:GetName() .. "ButtonFrameMinimizeButton"]
+    if button then
+        button:SetAlpha(0)
+        button:EnableMouse(false)
     end
 end
 
@@ -405,82 +419,130 @@ local function FindChatWindowByName(...)
     end
 end
 
-local lootFrameRepairPending
-local lootFrameRepairHooksInstalled
-
-local function IsOakLootFrame(frame)
-    if not frame then return false end
-    local lootFrame = FindChatWindowByName(LOOT or "Loot", "Loot")
-    return lootFrame and frame == lootFrame
+local function FindLootWindow()
+    return FindChatWindowByName(LOOT or "Loot", "Loot")
 end
 
-local function RepairOakLootFrame()
-    local lootFrame = FindChatWindowByName(LOOT or "Loot", "Loot")
-    if not lootFrame or not ChatFrame1 then return end
+-- ==========================================
+-- CHAT MODE
+-- ==========================================
+local CHAT_MODES = { window = true, tab = true, default = true }
 
-    -- Blizzard's minimize action hides the real frame and creates a separate
-    -- side-tab. Restore it before reapplying OakUI's standalone placement.
-    if lootFrame.minimized and type(FCF_MaximizeFrame) == "function" then
-        pcall(FCF_MaximizeFrame, lootFrame)
+-- Characters set up before the choice existed have no saved mode. Those with a
+-- separate Loot window keep it; everyone else's chat is left alone.
+function addonTable.GetOakChatMode()
+    local state = addonTable.GetOakCharacterState()
+    if state and CHAT_MODES[state.chatMode] then return state.chatMode end
+    if state and state.completed == true then
+        local lootFrame = FindLootWindow()
+        if lootFrame and not lootFrame.isDocked then return "window" end
+        if lootFrame then return "tab" end
     end
+    return "default"
+end
 
-    PlaceLootFrameAboveGeneral(lootFrame, ChatFrame1)
-    DisableLootMinimizeButton(lootFrame)
-    if addonTable.RefreshChatTabVisibility then
-        addonTable.RefreshChatTabVisibility()
+-- Blizzard's "classic" chat style sends everything typed through the main
+-- window, so the Loot window never opens an input box of its own.
+local function ApplyInputStyle(mode)
+    local state = addonTable.GetOakCharacterState(true)
+    local current = GetCVar("chatStyle")
+    if mode == "window" then
+        if current ~= "classic" then
+            state.chatStyleBefore = current
+            SetCVar("chatStyle", "classic")
+        end
+    elseif state.chatStyleBefore then
+        if current == "classic" then SetCVar("chatStyle", state.chatStyleBefore) end
+        state.chatStyleBefore = nil
     end
 end
 
-local function QueueOakLootFrameRepair()
-    if lootFrameRepairPending then return end
-    lootFrameRepairPending = true
-    C_Timer.After(0, function()
-        lootFrameRepairPending = nil
-        RepairOakLootFrame()
+local function CloseLootInputStrip()
+    if addonTable.GetOakChatMode() ~= "window" or not CanCloseLootInputStrip() then return end
+    local lootFrame = FindLootWindow()
+    if not lootFrame or lootFrame.isDocked then return end
+    local chat, _, EUI = GetEllesmereChat()
+    local data = EUI._chatCFD(lootFrame)
+    local insets = data and data._bgIns
+    if not insets then return end
+    insets.b = -6
+    if data.inputDiv then data.inputDiv:SetAlpha(0) end
+    if chat.PositionChatPanel then chat.PositionChatPanel(lootFrame) end
+    if chat.EngineLayoutWindow then chat.EngineLayoutWindow(lootFrame) end
+end
+
+local inputStripHooked
+local function HideLootInput(lootFrame)
+    ApplyInputStyle("window")
+    local editBox = lootFrame.editBox or _G[lootFrame:GetName() .. "EditBox"]
+    if editBox then
+        -- One that was already open stays hidden until the next reload closes it.
+        editBox:SetAlpha(0)
+        editBox:EnableMouse(false)
+    end
+    if not inputStripHooked and CanCloseLootInputStrip() then
+        inputStripHooked = true
+        -- EUI's own function, not one of Blizzard's.
+        hooksecurefunc((GetEllesmereChat()), "ApplyInputPosition", CloseLootInputStrip)
+    end
+    CloseLootInputStrip()
+end
+
+-- Match the Loot tab to the fade of the main tab strip.
+local function SyncLootTabAlpha(lootFrame)
+    local tab = _G[lootFrame:GetName() .. "Tab"]
+    if not tab or lootFrame:IsMouseOver() or tab:IsMouseOver() then return end
+    local dock = _G.GeneralDockManager or ChatFrame1
+    tab:SetAlpha(dock:GetAlpha())
+end
+
+-- Remembers where the player dropped or resized the Loot window. Putting it
+-- back next to General gives the place back to OakUI.
+local function RememberLootPlace(lootFrame)
+    if addonTable.GetOakChatMode() ~= "window" or lootFrame ~= FindLootWindow() or lootFrame.isDocked then return end
+    local place = CaptureFrameGeometry(lootFrame)
+    local generalLeft, generalTop = ChatFrame1:GetLeft(), ChatFrame1:GetTop()
+    if not place or not generalLeft or not generalTop then return end
+
+    local left, bottom, width, height = GetLootSlot(ChatFrame1)
+    local function Near(a, b) return math.abs(a - b) < 4 end
+    local inSlot = Near(place.left, generalLeft + left) and Near(place.bottom, generalTop + bottom)
+        and Near(place.width, width) and Near(place.height, height)
+    local own
+    if not inSlot then
+        own = { width = place.width, height = place.height }
+        own.x, own.y = GetScreenShare(place)
+    end
+    addonTable.GetOakCharacterState(true).lootPlace = own
+end
+
+-- Same per-window hook EUI uses. Every drag and resize ends with this call;
+-- Blizzard putting a window back does not.
+local watchedLootFrame
+local function WatchLootMoves(lootFrame)
+    if watchedLootFrame == lootFrame then return end
+    watchedLootFrame = lootFrame
+    hooksecurefunc(lootFrame, "StopMovingOrSizing", function(frame)
+        C_Timer.After(0, function()
+            -- EUI also calls it when a drag starts.
+            if not IsMouseButtonDown("LeftButton") then RememberLootPlace(frame) end
+        end)
     end)
 end
 
-local function InstallOakLootFrameRepairHooks()
-    if lootFrameRepairHooksInstalled or type(hooksecurefunc) ~= "function" then
-        return
-    end
+local function KeepLootWindowInPlace()
+    if addonTable.GetOakChatMode() ~= "window" then return end
+    local lootFrame = FindLootWindow()
+    if not lootFrame or lootFrame.isDocked or not ChatFrame1 then return end
 
-    if type(FCF_UpdateButtonSide) == "function" then
-        hooksecurefunc("FCF_UpdateButtonSide", function(frame)
-            if IsOakLootFrame(frame) then
-                QueueOakLootFrameRepair()
-            end
-        end)
+    if lootFrame.minimized and type(FCF_MaximizeFrame) == "function" then
+        pcall(FCF_MaximizeFrame, lootFrame)
     end
-    if type(FCF_RestorePositionAndDimensions) == "function" then
-        hooksecurefunc("FCF_RestorePositionAndDimensions", function(frame)
-            if IsOakLootFrame(frame) then
-                QueueOakLootFrameRepair()
-            end
-        end)
-    end
-    if type(FCF_StopDragging) == "function" then
-        hooksecurefunc("FCF_StopDragging", function(frame)
-            if IsOakLootFrame(frame) then
-                QueueOakLootFrameRepair()
-            end
-        end)
-    end
-    if type(FCF_MinimizeFrame) == "function" then
-        hooksecurefunc("FCF_MinimizeFrame", function(frame)
-            if IsOakLootFrame(frame) then
-                QueueOakLootFrameRepair()
-            end
-        end)
-    end
-    if type(FCF_MaximizeFrame) == "function" then
-        hooksecurefunc("FCF_MaximizeFrame", function(frame)
-            if IsOakLootFrame(frame) then
-                QueueOakLootFrameRepair()
-            end
-        end)
-    end
-    lootFrameRepairHooksInstalled = true
+    WatchLootMoves(lootFrame)
+    PlaceLootFrame(lootFrame, ChatFrame1)
+    DisableLootMinimizeButton(lootFrame)
+    HideLootInput(lootFrame)
+    SyncLootTabAlpha(lootFrame)
 end
 
 local function AddUniqueChannel(channelNames, channelName)
@@ -546,275 +608,210 @@ local function RouteChannelsToFrame(targetFrame, channelsToRoute, ...)
     end
 end
 
-function addonTable.SetupChatWindows(silent, quiet, resetFirst)
-    if InCombatLockdown and InCombatLockdown() then
-        if not quiet then
-            print("|cffff0000[OakUI Error]|r Leave combat before applying the OakUI chat layout.")
+local function FindOrOpenWindow(name, fallbackName)
+    local frame, id = FindChatWindowByName(name, fallbackName)
+    if not frame and type(FCF_OpenNewWindow) == "function" then
+        frame, id = FCF_OpenNewWindow(name)
+        if not frame then
+            frame, id = FindChatWindowByName(name, fallbackName)
         end
-        return false
+        id = id or GetChatFrameID(frame)
     end
-    InstallOakLootFrameRepairHooks()
+    if not frame or not id then return end
 
-    -- 1. Setup General Window (ChatFrame1)
-    local generalGeometry = BuildGeneralChatGeometry(CaptureFrameGeometry(ChatFrame1))
-    if resetFirst and type(FCF_ResetChatWindows) == "function" then
-        FCF_ResetChatWindows()
+    FCF_SetWindowName(frame, name)
+    SetChatWindowName(id, name)
+    frame:Show()
+    return frame, id
+end
+
+local function PlaceGeneral()
+    RestoreFrameGeometry(ChatFrame1, BuildGeneralChatGeometry(CaptureFrameGeometry(ChatFrame1)))
+end
+
+local function BuildOakChatWindows(mode)
+    -- Keep the size chosen before the reset.
+    local geometry = BuildGeneralChatGeometry(CaptureFrameGeometry(ChatFrame1))
+    FCF_ResetChatWindows()
+
+    -- 1. General
+    local general = ChatFrame1
+    FCF_SetWindowName(general, GENERAL or "General")
+    RestoreFrameGeometry(general, geometry)
+    SaveChatWindowPresentation(general, 1, true, true)
+    SaveChatWindowFont(general, 1, 14)
+    ForceTransparency(general, 1)
+    SaveChatWindowPosition(general)
+    SyncChatFrameGroups(general, nil, OAK_LOOT_GROUPS)
+    ApplyChatFrameGroups(general, OAK_GENERAL_PLAYER_GROUPS)
+
+    -- 2. Loot, as its own window or as a tab
+    local loot, lootID = FindOrOpenWindow(LOOT or "Loot", "Loot")
+    if not loot then return false, "The Loot chat window could not be created." end
+    if mode == "window" then
+        FCF_UnDockFrame(loot)
+        loot:SetUserPlaced(true)
+        loot:Show()
+        PlaceLootFrame(loot, general)
+        SaveChatWindowPresentation(loot, lootID, true, true)
+        SaveChatWindowFont(loot, lootID, 14)
+        ForceTransparency(loot, lootID)
+        SaveChatWindowPosition(loot)
+    else
+        if not DockChatFrame(loot) then return false, "The Loot tab could not be added to the chat window." end
+        SaveDockedChatWindow(loot, lootID, true)
     end
+    SyncChatFrameGroups(loot, OAK_LOOT_GROUPS, nil)
+    ApplyChatFrameGroups(loot, OAK_LOOT_PLAYER_GROUPS)
 
-    local cf1 = ChatFrame1
-    if not cf1 then
-        if not quiet then
-            print("|cffff0000[OakUI]|r ChatFrame1 is not available yet. Try again after the UI finishes loading.")
+    -- 3. Trade tab
+    local trade, tradeID = FindOrOpenWindow(TRADE or "Trade", "Trade")
+    if not trade or not DockChatFrame(trade) then
+        return false, "The Trade tab could not be added to the chat window."
+    end
+    SaveDockedChatWindow(trade, tradeID, true)
+    SyncChatFrameGroups(trade, { "CHANNEL" }, OAK_LOOT_GROUPS)
+    ApplyChatFrameGroups(trade, OAK_TRADE_PLAYER_GROUPS)
+    RouteChannelsToFrame(trade, GetTradeChannelNames(), general, loot)
+
+    if type(FCF_DockUpdate) == "function" then FCF_DockUpdate() end
+    SaveChatDock()
+    SelectDockedChatWindow(general)
+    return true
+end
+
+-- Applies one of the three setups. Returns true, or false and a reason. The
+-- caller asks for the reload that finishes it.
+function addonTable.ApplyOakChatChoice(mode)
+    if not CHAT_MODES[mode] then return false, "Unknown chat setup." end
+    if InCombatLockdown() then return false, "Leave combat before changing the chat setup." end
+    if not ChatFrame1 then return false, "Chat is still loading. Try again in a moment." end
+
+    local state = addonTable.GetOakCharacterState(true)
+    local hadOakChat = addonTable.GetOakChatMode() ~= "default"
+    state.lootPlace = nil
+
+    if mode == "default" then
+        if hadOakChat then
+            local ok, err = pcall(FCF_ResetChatWindows)
+            if not ok then return false, tostring(err) end
         end
+    else
+        local ok, result, reason = pcall(BuildOakChatWindows, mode)
+        if not ok then return false, tostring(result) end
+        if not result then return false, reason end
+    end
+
+    state.chatMode = mode
+    ApplyInputStyle(mode)
+    KeepLootWindowInPlace()
+    addonTable.MarkOakChatGeometryAfterReload()
+    return true
+end
+
+-- Runs once after the reload that follows an install, when Edit Mode is done.
+function addonTable.ApplyOakChatWindowGeometry()
+    if InCombatLockdown() then return false end
+    local mode = addonTable.GetOakChatMode()
+    if mode == "default" then return true end
+    if not ChatFrame1 then return false end
+
+    PlaceGeneral()
+    SaveChatWindowPosition(ChatFrame1)
+    if mode == "window" then
+        local lootFrame = FindLootWindow()
+        if not lootFrame then return false end
+        KeepLootWindowInPlace()
+        SaveChatWindowPosition(lootFrame)
+    end
+    return true
+end
+
+-- ==========================================
+-- OLDER PROFILES WITHOUT A CHAT SIZE
+-- ==========================================
+-- Older OakUI profiles place the middle of the chat window and leave its size
+-- to the Edit Mode layout. A specialization on one of Blizzard's layouts then
+-- gets a smaller window, away from the screen edge. These get the corner and
+-- size an install saves now. Any other saved place is the player's own.
+local OLD_CHAT_X, OLD_CHAT_Y = -827.67, -467
+local OAK_CHAT_WIDTH, OAK_CHAT_HEIGHT = 478, 149
+local BLIZZARD_CHAT_WIDTH, BLIZZARD_CHAT_HEIGHT = 430, 170
+
+local function HasOldChatPlace(chat)
+    local place = type(chat) == "table" and not chat.chatSize and chat.chatPosition
+    return type(place) == "table" and place.point == "CENTER" and (place.relPoint or "CENTER") == "CENTER"
+        and math.abs((tonumber(place.x) or 0) - OLD_CHAT_X) < 1.5
+        and math.abs((tonumber(place.y) or 0) - OLD_CHAT_Y) < 1.5
+end
+
+local function UpgradeOldChatPlaces()
+    local state = addonTable.GetOakCharacterState()
+    local live = type(_G._ECHAT_DB) == "table" and _G._ECHAT_DB.profile
+    if InCombatLockdown() or not state or state.pendingChatGeometry or not ChatFrame1 or type(live) ~= "table"
+        or addonTable.GetOakChatMode() == "default" then
         return
     end
 
-    FCF_SetWindowName(cf1, "General")
-    RestoreFrameGeometry(cf1, generalGeometry)
-    
-    SaveChatWindowPresentation(cf1, 1, true, true)
-    SaveChatWindowFont(cf1, 1, 14)
-    ForceTransparency(cf1, 1)
-    SaveChatWindowPosition(cf1)
-    
-    SyncChatFrameGroups(cf1, nil, OAK_LOOT_GROUPS)
-    ApplyChatFrameGroups(cf1, OAK_GENERAL_PLAYER_GROUPS)
-
-    -- 2. Find or Create Loot Window Safely
-    local lootWindowName = LOOT or "Loot"
-    local lootFrame, lootID = FindChatWindowByName(lootWindowName, "Loot")
-
-    if not lootFrame then
-        if type(FCF_OpenNewWindow) == "function" then
-            local frame, newID = FCF_OpenNewWindow(lootWindowName)
-            lootFrame = frame
-            lootID = newID or GetChatFrameID(frame)
-
-            if not lootFrame or not lootID then
-                local foundFrame, foundID = FindChatWindowByName(lootWindowName, "Loot")
-                lootFrame = foundFrame or lootFrame
-                lootID = foundID or lootID
-            end
-        end
-    end
-
-    if lootFrame then
-        FCF_SetWindowName(lootFrame, lootWindowName)
-    end
-    if lootID then
-        SetChatWindowName(lootID, lootWindowName)
-    end
-
-    if not lootFrame then
-        if not quiet then
-            print("|cffff0000[OakUI Error]|r Could not create the Loot chat window. Try again after leaving combat and after the UI finishes loading.")
-        end
-        return false
-    end
-
-    FCF_UnDockFrame(lootFrame)
-    lootFrame:SetUserPlaced(true)
-    if lootFrame.Show then
-        lootFrame:Show()
-    end
-
-    PlaceLootFrameAboveGeneral(lootFrame, cf1)
-
-    SaveChatWindowPresentation(lootFrame, lootID, true, true)
-    SaveChatWindowFont(lootFrame, lootID, 14)
-    ForceTransparency(lootFrame, lootID)
-    SaveChatWindowPosition(lootFrame)
-
-    SyncChatFrameGroups(lootFrame, OAK_LOOT_GROUPS, nil)
-    ApplyChatFrameGroups(lootFrame, OAK_LOOT_PLAYER_GROUPS)
-
-    -- 3. Find or Create Trade Tab Safely
-    local tradeWindowName = TRADE or "Trade"
-    local tradeFrame, tradeID = FindChatWindowByName(tradeWindowName, "Trade")
-
-    if not tradeFrame then
-        if type(FCF_OpenNewWindow) == "function" then
-            local frame, newID = FCF_OpenNewWindow(tradeWindowName)
-            tradeFrame = frame
-            tradeID = newID or GetChatFrameID(frame)
-
-            if not tradeFrame or not tradeID then
-                local foundFrame, foundID = FindChatWindowByName(tradeWindowName, "Trade")
-                tradeFrame = foundFrame or tradeFrame
-                tradeID = foundID or tradeID
-            end
-        end
-    end
-
-    if tradeFrame then
-        FCF_SetWindowName(tradeFrame, tradeWindowName)
-    end
-    if tradeID then
-        SetChatWindowName(tradeID, tradeWindowName)
-    end
-
-    if tradeFrame then
-        if tradeFrame.Show then
-            tradeFrame:Show()
-        end
-
-        if not DockChatFrame(tradeFrame) then
-            if not quiet then
-                print("|cffff0000[OakUI Error]|r Could not attach the Trade chat tab to General. Try the chat layout again after the UI finishes loading.")
-            end
-            return false
-        end
-
-        SaveDockedChatWindow(tradeFrame, tradeID, true)
-
-        SyncChatFrameGroups(tradeFrame, { "CHANNEL" }, OAK_LOOT_GROUPS)
-        ApplyChatFrameGroups(tradeFrame, OAK_TRADE_PLAYER_GROUPS)
-        RouteChannelsToFrame(tradeFrame, GetTradeChannelNames(), cf1, lootFrame)
-    elseif not quiet then
-        print("|cffff0000[OakUI Error]|r Could not create the Trade chat tab. Try again after leaving combat and after the UI finishes loading.")
-    end
-    
-    if type(FCF_DockUpdate) == "function" then
-        FCF_DockUpdate()
-    end
-    SaveChatDock()
-    SelectDockedChatWindow(cf1)
-    DisableLootMinimizeButton(lootFrame)
-    if addonTable.RefreshChatTabVisibility then
-        addonTable.RefreshChatTabVisibility()
-    end
-    if not quiet then
-        print("|cff17ee15[OakUI]|r OakUI Chat layout applied! General and Trade are docked below, Loot is placed above General.")
-    end
-
-    -- Skip the standalone popup if this was triggered by "Install All"
-    if not silent and not quiet then
-        StaticPopupDialogs["OAKUI_CHAT_RELOAD"] = {
-            text = "|cff17ee15OAK UI|r\n\nChat layout configured successfully!\nA UI Reload is strictly required to permanently lock the new tabs into the server database.",
-            button1 = "Reload UI",
-            button2 = "Later",
-            OnAccept = function() ReloadUI() end,
-            timeout = 0,
-            whileDead = true,
-            hideOnEscape = true,
-            preferredIndex = 3,
-        }
-        StaticPopup_Show("OAKUI_CHAT_RELOAD")
-    end
-    return true
-end
-
-function addonTable.ApplyOakChatWindowGeometry(quiet)
-    if InCombatLockdown and InCombatLockdown() then return false end
-    InstallOakLootFrameRepairHooks()
-
-    local generalFrame = ChatFrame1
-    local lootFrame = FindChatWindowByName(LOOT or "Loot", "Loot")
-    if not generalFrame or not lootFrame then
-        return false
-    end
-
-    local generalGeometry = BuildGeneralChatGeometry(CaptureFrameGeometry(generalFrame))
-    RestoreFrameGeometry(generalFrame, generalGeometry)
-    PlaceLootFrameAboveGeneral(lootFrame, generalFrame)
-
-    SaveChatWindowPosition(generalFrame)
-    SaveChatWindowPosition(lootFrame)
-    DisableLootMinimizeButton(lootFrame)
-
-    if not quiet then
-        print("|cff17ee15[OakUI]|r OakUI Chat window placement applied.")
-    end
-    return true
-end
-
-function addonTable.ScheduleChatWindowsAfterEllesmereProfile(silent)
-    local ok, result = pcall(addonTable.SetupChatWindows, silent, false, true)
-    if not ok then
-        print("|cffff0000[OakUI Error]|r Chat layout failed: " .. tostring(result))
-    end
-    return ok and result == true
-end
-
-function addonTable.QueueOakChatLayoutAfterReload()
-    local applied = addonTable.ScheduleChatWindowsAfterEllesmereProfile
-        and addonTable.ScheduleChatWindowsAfterEllesmereProfile(true)
-
-    if not applied then
-        return false
-    end
-
-    if addonTable.MarkOakChatGeometryAfterReload then
-        addonTable.MarkOakChatGeometryAfterReload()
-    elseif addonTable.MarkOakChatLayoutAfterReload then
-        addonTable.MarkOakChatLayoutAfterReload()
-    end
-
-    StaticPopupDialogs["OAKUI_CHAT_RELOAD"] = {
-        text = "|cff17ee15OAK UI|r\n\nOakUI will apply the chat layout after your next reload, once Blizzard has finished rebuilding chat windows.",
-        button1 = "Reload UI",
-        button2 = "Later",
-        OnAccept = function() ReloadUI() end,
-        timeout = 0,
-        whileDead = true,
-        hideOnEscape = true,
-        preferredIndex = 3,
+    local geometry = {
+        left = 0, bottom = GetGeneralChatBottom(),
+        width = OAK_CHAT_WIDTH, height = OAK_CHAT_HEIGHT,
     }
-    StaticPopup_Show("OAKUI_CHAT_RELOAD")
-    return true
+    if HasOldChatPlace(live.chat) then
+        -- A size set in Edit Mode is kept; Blizzard's default is not.
+        local width, height = ChatFrame1:GetSize()
+        if not (NearlyEqual(width, BLIZZARD_CHAT_WIDTH) and NearlyEqual(height, BLIZZARD_CHAT_HEIGHT)) then
+            geometry.width, geometry.height = width, height
+        end
+        RestoreFrameGeometry(ChatFrame1, geometry)
+        KeepLootWindowInPlace()
+    end
+
+    local db = _G.EllesmereUIDB
+    for _, role in ipairs({ "dps", "heals" }) do
+        local profile = db and db.profiles and db.profiles[addonTable.GetOakSyncedRoleProfileName(role)]
+        local saved = profile and profile.addons and profile.addons.EllesmereUIChat
+        if saved and HasOldChatPlace(saved.chat) then
+            saved.chat.chatPosition = {
+                point = "BOTTOMLEFT", relPoint = "BOTTOMLEFT", x = geometry.left, y = geometry.bottom,
+            }
+            saved.chat.chatSize = { w = geometry.width, h = geometry.height }
+        end
+    end
 end
 
 -- ==========================================
--- CHAT TAB VISIBILITY CONTROL
+-- KEEPING LOOT IN PLACE
 -- ==========================================
-local lootTabAlphaFrame = CreateFrame("Frame")
-
-local function GetLootChatFrame()
-    return FindChatWindowByName(LOOT or "Loot", "Loot")
-end
-
-local function GetEllesmereChatAlpha()
-    if _G.GeneralDockManager and _G.GeneralDockManager.GetAlpha then
-        return _G.GeneralDockManager:GetAlpha()
+local checkQueued
+local function CheckLootWindow()
+    -- Never pull the window out of the player's hand.
+    if IsMouseButtonDown("LeftButton") then
+        C_Timer.After(0.5, CheckLootWindow)
+        return
     end
-    if _G.ChatFrame1 and _G.ChatFrame1.GetAlpha then
-        return _G.ChatFrame1:GetAlpha()
-    end
-    return 1
+    checkQueued = nil
+    KeepLootWindowInPlace()
 end
 
-local function SyncLootTabAlpha(alpha)
-    local lootFrame = GetLootChatFrame()
-    if not lootFrame or not lootFrame.GetName then return end
-
-    local tab = _G[lootFrame:GetName() .. "Tab"]
-    if not tab or not tab.SetAlpha then return end
-
-    if lootFrame:IsMouseOver() or tab:IsMouseOver() then
-        alpha = 1
-    else
-        alpha = alpha or GetEllesmereChatAlpha()
-    end
-
-    if tab:GetAlpha() ~= alpha then
-        tab:SetAlpha(alpha, true)
-    end
+local events = CreateFrame("Frame")
+for _, event in ipairs({
+    "PLAYER_ENTERING_WORLD", "UPDATE_CHAT_WINDOWS", "UPDATE_FLOATING_CHAT_WINDOWS",
+    "EDIT_MODE_LAYOUTS_UPDATED", "DISPLAY_SIZE_CHANGED", "UI_SCALE_CHANGED", "PLAYER_REGEN_ENABLED",
+}) do
+    events:RegisterEvent(event)
 end
-
-addonTable.RefreshChatTabVisibility = function()
-    SyncLootTabAlpha()
+local function QueueLootCheck()
+    if checkQueued then return end
+    checkQueued = true
+    -- Next frame, once Blizzard has finished its own chat pass.
+    C_Timer.After(0, CheckLootWindow)
 end
-
-local function HandleLootChatLifecycle()
-    InstallOakLootFrameRepairHooks()
-    QueueOakLootFrameRepair()
-    addonTable.RefreshChatTabVisibility()
-end
-
-lootTabAlphaFrame:RegisterEvent("PLAYER_LOGIN")
-lootTabAlphaFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
-lootTabAlphaFrame:RegisterEvent("UPDATE_CHAT_WINDOWS")
-lootTabAlphaFrame:RegisterEvent("UPDATE_FLOATING_CHAT_WINDOWS")
-lootTabAlphaFrame:RegisterEvent("EDIT_MODE_LAYOUTS_UPDATED")
-lootTabAlphaFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
-lootTabAlphaFrame:SetScript("OnEvent", HandleLootChatLifecycle)
+events:SetScript("OnEvent", function(_, event, isLogin, isReload)
+    QueueLootCheck()
+    -- Late enough for EUI to have taken over the chat window's place.
+    if event == "PLAYER_ENTERING_WORLD" and (isLogin or isReload) then C_Timer.After(5, UpgradeOldChatPlaces) end
+end)
+-- EUI's scale slider fires no scale event, but it does resize the screen frame.
+events:SetAllPoints(UIParent)
+events:SetScript("OnSizeChanged", QueueLootCheck)

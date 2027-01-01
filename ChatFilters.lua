@@ -5,7 +5,7 @@ local function GetDB()
     if not OakUI_DB.chatFilters then
         OakUI_DB.chatFilters = {
             achievements = true, auctions = true, channels = true, experience = true,
-            followers = true, loot = true, names = true, quests = true, collections = true,
+            loot = true, names = true, quests = true, collections = true,
             reputation = true, spells = true, status = true, tradeskills = true, money = true,
         }
     end
@@ -29,35 +29,6 @@ local pfx = "|cff888888+|r "
 local GOLD_ICON = "|TInterface\\AddOns\\OakUI_Installer\\Media\\coins.tga:16:16:-2:0:64:64:0:32:0:32|t"
 local SILVER_ICON = "|TInterface\\AddOns\\OakUI_Installer\\Media\\coins.tga:16:16:-2:0:64:64:32:64:0:32|t"
 local COPPER_ICON = "|TInterface\\AddOns\\OakUI_Installer\\Media\\coins.tga:16:16:-2:0:64:64:0:32:32:64|t"
-local channelReplacements
-
-local function GetChannelReplacements()
-    if channelReplacements then return channelReplacements end
-
-    local formats = {
-        { CHAT_PARTY_LEADER_GET, "PL" },
-        { CHAT_PARTY_GET, "P" },
-        { CHAT_RAID_LEADER_GET, "RL" },
-        { CHAT_RAID_GET, "R" },
-        { CHAT_INSTANCE_CHAT_LEADER_GET, "IL" },
-        { CHAT_INSTANCE_CHAT_GET, "I" },
-        { CHAT_GUILD_GET, "G" },
-        { CHAT_OFFICER_GET, "O" },
-        { CHAT_RAID_WARNING_GET, "|cffff0000!|r" },
-    }
-    channelReplacements = {}
-    for _, entry in ipairs(formats) do
-        local format, replacement = entry[1], entry[2]
-        local token = type(format) == "string" and string.match(format, "%[(.-)%]")
-        if token then
-            channelReplacements[#channelReplacements + 1] = {
-                "%[" .. token .. "%]",
-                replacement,
-            }
-        end
-    end
-    return channelReplacements
-end
 
 local function IsSecretValue(value)
     if type(issecretvalue) ~= "function" then return false end
@@ -222,23 +193,6 @@ end
 -- ==========================================
 -- ENGINE: CHAT FILTERS
 -- ==========================================
-local function FilterChannels(self, event, msg, author, ...)
-    local db = GetDB()
-    if not db.channels and not db.names then return false, msg, author, ... end
-    if HasSecretChatArg(msg, author, ...) then return false, msg, author, ... end
-
-    if db.channels then
-        for _, entry in ipairs(GetChannelReplacements()) do
-            msg = string.gsub(msg, entry[1], entry[2])
-        end
-        msg = string.gsub(msg, "|Hchannel:(.-):(%d+)|h%[(%d)%. (.-)%]|h", "|Hchannel:%1:%2|h%3.|h")
-    end
-    if db.names then
-        msg = string.gsub(msg, "|Hplayer:(.-)|h%[(.-)%]|h", "|Hplayer:%1|h%2|h")
-        msg = string.gsub(msg, "|HBNplayer:(.-)|h%[(.-)%]|h", "|HBNplayer:%1|h%2|h")
-    end
-    return false, msg, author, ...
-end
 
 local function FilterSystem(self, event, msg, author, ...)
     local db = GetDB()

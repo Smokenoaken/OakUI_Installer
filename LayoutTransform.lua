@@ -27,7 +27,8 @@ end
 PRESET_BY_KEY["1080p_oak"] = PRESET_BY_KEY["1080p"]
 
 local activePresetKey = "native"
-local BASE_DAMAGE_METER_1_OFFSET_X = 939.1666666666666
+local UI_BASE_HEIGHT = 768
+local DAMAGE_METER_HALF_WIDTH = 127.5
 local EDGE_MARGIN = 0
 local EDGE_MARGIN_BY_PRESET = {
     ["1080p"] = 0,
@@ -283,81 +284,6 @@ local function SameResolution(preset, width, height)
         and tonumber(preset.height) == tonumber(height)
 end
 
-local function GetFactors(preset)
-    preset = preset or GetPreset()
-    local targetScale = tonumber(preset.scale) or BASE_UI_SCALE
-    local scaleFactor = BASE_UI_SCALE / targetScale
-    return {
-        key = preset.key,
-        label = preset.label,
-        x = ((tonumber(preset.width) or BASE_WIDTH) / BASE_WIDTH) * scaleFactor,
-        y = ((tonumber(preset.height) or BASE_HEIGHT) / BASE_HEIGHT) * scaleFactor,
-    }
-end
-
-local X_KEYS = {
-    x = true,
-    posx = true,
-    positionx = true,
-    offsetx = true,
-    xoffset = true,
-    xofs = true,
-    anchoroffsetx = true,
-    barxoffset = true,
-}
-
-local Y_KEYS = {
-    y = true,
-    posy = true,
-    positiony = true,
-    offsety = true,
-    yoffset = true,
-    yofs = true,
-    anchoroffsety = true,
-    baryoffset = true,
-}
-
-local function AxisForKey(key)
-    local lower = tostring(key or ""):lower():gsub("[_%-%s]", "")
-    if lower:find("shadow", 1, true)
-        or lower:find("border", 1, true)
-        or lower:find("padding", 1, true)
-        or lower:find("margin", 1, true)
-    then
-        return nil
-    end
-    if X_KEYS[lower] then return "x" end
-    if Y_KEYS[lower] then return "y" end
-    if lower:find("xoffset", 1, true) or lower:find("offsetx", 1, true) then return "x" end
-    if lower:find("yoffset", 1, true) or lower:find("offsety", 1, true) then return "y" end
-end
-
-local function TransformNumber(value, axis, factors)
-    local factor = axis == "x" and factors.x or factors.y
-    return value * factor
-end
-
-local function TransformTable(root, factors, seen)
-    if type(root) ~= "table" then return root end
-    if seen and seen[root] then return root end
-    seen = seen or {}
-    seen[root] = true
-
-    for key, value in pairs(root) do
-        local axis = AxisForKey(key)
-        if axis and type(value) == "number" then
-            root[key] = TransformNumber(value, axis, factors)
-        elseif type(value) == "table" then
-            TransformTable(value, factors, seen)
-        end
-    end
-    return root
-end
-
-function addonTable.GetOakLayoutPresets()
-    return PRESETS
-end
-
 function addonTable.GetOakRecommendedLayoutPreset()
     return DetectRecommendedPreset()
 end
@@ -381,8 +307,11 @@ function addonTable.GetOakLayoutPresetGroups()
     return recommendedGroup, alternatives, detected, recommended
 end
 
-function addonTable.SetOakLayoutPreset(key)
-    local preset = GetPreset(key)
+-- Set while an install is under way. Only an install may set the UI scale;
+-- updating a part keeps the scale the player has now.
+local installSetsScale
+
+local function StoreLayoutPreset(preset)
     activePresetKey = preset.key
     local db = EnsureDB()
     db.preset = preset.key
@@ -392,58 +321,31 @@ function addonTable.SetOakLayoutPreset(key)
     return preset
 end
 
+function addonTable.SetOakLayoutPreset(key)
+    installSetsScale = true
+    EnsureDB().fit = nil
+    return StoreLayoutPreset(GetPreset(key))
+end
+
+function addonTable.GetOakLayoutPresetByKey(key)
+    return GetPreset(key)
+end
+
 function addonTable.GetOakLayoutPreset()
     local db = OakUI_DB and OakUI_DB.layoutTransform
     return GetPreset((db and db.preset) or activePresetKey)
 end
 
-function addonTable.GetOakLayoutTransform()
-    local preset = addonTable.GetOakLayoutPreset()
-    local factors = GetFactors(preset)
-    factors.active = math.abs(factors.x - 1) > 0.0001 or math.abs(factors.y - 1) > 0.0001
-    return factors
-end
-
-function addonTable.IsOakLayoutTransformActive()
-    local factors = addonTable.GetOakLayoutTransform()
-    return factors and factors.active == true
-end
-
-function addonTable.ApplyOakLayoutTransform(root)
-    local factors = addonTable.GetOakLayoutTransform()
-    if not factors or not factors.active then return root end
-    return TransformTable(root, factors)
-end
-
-function addonTable.TransformOakLayoutPosition(position)
-    if type(position) ~= "table" then return position end
-    local factors = addonTable.GetOakLayoutTransform()
-    if not factors or not factors.active then return position end
-
-    for key, value in pairs(position) do
-        local axis = AxisForKey(key)
-        if axis and type(value) == "number" then
-            position[key] = TransformNumber(value, axis, factors)
-        end
-    end
-    return position
-end
-
-local function TransformMinimap(profile)
-    local minimap = profile
-        and profile.addons
-        and profile.addons.EllesmereUIMinimap
-        and profile.addons.EllesmereUIMinimap.minimap
-    if type(minimap) ~= "table" then return end
-
-    addonTable.TransformOakLayoutPosition(minimap.position)
-end
-
+-- The screen is always 768 / scale units high, and as wide as its shape makes it.
 local function UiCoordWidth(preset)
-    local width = tonumber(preset and preset.width) or BASE_WIDTH
+    local width, height = GetCurrentPhysicalResolution()
+    if not width or not height then
+        width = tonumber(preset and preset.width) or BASE_WIDTH
+        height = tonumber(preset and preset.height) or BASE_HEIGHT
+    end
     local scale = tonumber(preset and preset.scale) or BASE_UI_SCALE
     if scale <= 0 then scale = BASE_UI_SCALE end
-    return width / scale
+    return UI_BASE_HEIGHT / scale * width / height
 end
 
 local function LayoutSizeScaleForPreset(preset)
@@ -454,7 +356,7 @@ end
 
 local function ComputeDamageMeterOffsetX(preset)
     preset = preset or addonTable.GetOakLayoutPreset()
-    return BASE_DAMAGE_METER_1_OFFSET_X + ((UiCoordWidth(preset) - (BASE_WIDTH / BASE_UI_SCALE)) / 2)
+    return UiCoordWidth(preset) / 2 - DAMAGE_METER_HALF_WIDTH
 end
 
 local ComputeDamageMeterHeightForRows
@@ -1553,6 +1455,13 @@ function addonTable.ApplyOakEllesmereUIScale(db)
     local preset = addonTable.GetOakLayoutPreset()
     if type(preset) ~= "table" then return end
 
+    if not installSetsScale then
+        -- The profile string carries Oak's own scale, so put the player's back.
+        local current = UIParent and tonumber(UIParent:GetScale())
+        if current and current > 0 then db.ppUIScale = current end
+        return
+    end
+
     db.ppUIScale = preset.scale
     db.ppUIScaleAuto = false
     if UIParent and type(UIParent.SetScale) == "function" and not (InCombatLockdown and InCombatLockdown()) then
@@ -1563,17 +1472,11 @@ function addonTable.ApplyOakEllesmereUIScale(db)
     end
 end
 
-function addonTable.ApplyOakScopedEllesmereLayoutTransform(db, profile, options)
-    options = options or {}
-    if options.all or options.scale then
-        addonTable.ApplyOakEllesmereUIScale(db)
-    end
-    local factors = addonTable.GetOakLayoutTransform()
-    if not factors or not factors.active or type(profile) ~= "table" then return end
-
-    if options.all or options.minimap then
-        TransformMinimap(profile)
-    end
+-- Gives a loose copy of a profile the sizes and places an install would.
+function addonTable.FitOakProfile(profile, role)
+    local preset = addonTable.GetOakLayoutPreset()
+    PatchProfileLayout(profile, preset, ComputeDamageMeterOffsetX(preset))
+    if role == "dps" then PatchTankDPSExtraFrames(profile) end
 end
 
 function addonTable.ApplyOakEllesmereLayoutAdjustments(db, profileName, role)
@@ -1625,11 +1528,157 @@ function addonTable.ApplyOakEllesmereLayoutAdjustments(db, profileName, role)
     return changed or extraChanged
 end
 
-function addonTable.TransformOakLayoutOffset(x, y)
-    local factors = addonTable.GetOakLayoutTransform()
-    if not factors or not factors.active then return x, y end
-    return (tonumber(x) or 0) * factors.x, (tonumber(y) or 0) * factors.y
+-- ==========================================
+-- FITTING A CHANGED SCREEN
+-- ==========================================
+local SCREEN_SETTLE_DELAY = 2
+
+-- Up to v2.7.16 the estimate left the meters off the edge on any screen but
+-- 1440p at 0.64. Only the profile in use was corrected after the reload.
+local function OldDamageMeterEstimate(preset)
+    return 939.1666666666666 + (preset.width / preset.scale - BASE_WIDTH / BASE_UI_SCALE) / 2
 end
+
+local function ForEachMeterAnchor(db, visit)
+    local function Visit(anchors)
+        local anchor = type(anchors) == "table" and anchors.EDM_Win1
+        if type(anchor) == "table" and anchor.target == "EDB_2" and anchor.side == "TOP" then visit(anchor) end
+    end
+    local function VisitStore(store)
+        if type(store) ~= "table" then return end
+        Visit(store.baselineLayout and store.baselineLayout.anchors)
+        for _, layer in pairs(type(store.layouts) == "table" and store.layouts or {}) do Visit(layer.anchors) end
+    end
+
+    Visit(db.unlockAnchors)
+    Visit(db.unlockLayout and db.unlockLayout.anchors)
+    for name, profile in pairs(type(db.profiles) == "table" and db.profiles or {}) do
+        if GetProfileRole(name) and type(profile) == "table" then
+            Visit(profile.unlockLayout and profile.unlockLayout.anchors)
+            VisitStore(profile.specUnlockOverrides)
+            VisitStore(profile.condUnlockOverrides)
+        end
+    end
+end
+
+-- Moves the meters to the edge of this screen, on every OakUI profile. Meters
+-- the player placed are left alone. Returns how many were, or would be, moved.
+local function FitDamageMeters(oldWidth, dryRun)
+    local db = _G.EllesmereUIDB
+    local right = ComputeLiveDamageMeterOffset()
+    if type(db) ~= "table" or not right then return 0 end
+
+    local oldRight = oldWidth and right - (UIParent:GetWidth() - oldWidth) / 2
+    local oldEstimate = OldDamageMeterEstimate(addonTable.GetOakLayoutPreset())
+    local moved = 0
+    ForEachMeterAnchor(db, function(anchor)
+        local current = tonumber(anchor.offsetX)
+        if not current or math.abs(tonumber(anchor.offsetY) or 0) > 0.5 or math.abs(current - right) < 1 then return end
+        if math.abs(current - oldEstimate) < 1 or oldRight and math.abs(current - oldRight) < 3 then
+            moved = moved + 1
+            if not dryRun then anchor.offsetX = right end
+        end
+    end)
+    if moved > 0 and not dryRun and _G.EllesmereUI and type(_G.EllesmereUI.ReapplyOwnAnchor) == "function" then
+        for index = 1, 3 do pcall(_G.EllesmereUI.ReapplyOwnAnchor, "EDM_Win" .. index) end
+    end
+    return moved
+end
+
+local function RaidFramesOffScreen()
+    local delta = ComputeLiveRaidFrameOffsetDelta((DetectRecommendedPreset()))
+    return delta ~= nil and math.abs(delta) >= 0.5
+end
+
+local function DescribeCurrentScreen()
+    local width, height = GetCurrentPhysicalResolution()
+    local scale = UIParent:GetScale()
+    return {
+        key = string.format("%dx%d at scale %.3f", width or 0, height or 0, scale),
+        uiWidth = UIParent:GetWidth(),
+    }
+end
+
+local function RefitToScreen()
+    if InCombatLockdown() then
+        print("|cff17ee15[OakUI]|r Leave combat, then reload to be asked again.")
+        return
+    end
+    local fit = EnsureDB().fit
+    FitDamageMeters(fit and fit.uiWidth)
+    local preset = StoreLayoutPreset((DetectRecommendedPreset()))
+    ApplyLiveRaidFrameClamp(_G.EllesmereUIDB, GetActiveEllesmereProfileName(), preset)
+    EnsureDB().fit = DescribeCurrentScreen()
+end
+
+StaticPopupDialogs["OAKUI_REFIT"] = {
+    text = "Your screen is now %s.\n\nMove OakUI's damage meters and raid frames to fit it? Your UI scale and anything you placed yourself stay as they are.",
+    button1 = "Refit",
+    button2 = "Not now",
+    OnAccept = RefitToScreen,
+    OnCancel = function(_, _, reason)
+        local fit = EnsureDB().fit
+        if reason == "clicked" and fit then fit.declined = DescribeCurrentScreen().key end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+local screenWatcher = CreateFrame("Frame")
+
+local function CheckScreen()
+    if InCombatLockdown() then
+        screenWatcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+        return
+    end
+    local state = addonTable.GetOakCharacterState()
+    if not state or state.completed ~= true or state.pendingChatGeometry
+        or not GetProfileRole(GetActiveEllesmereProfileName()) then
+        return
+    end
+
+    local db, now = EnsureDB(), DescribeCurrentScreen()
+    local fit = db.fit
+    if not fit or math.abs(fit.uiWidth - now.uiWidth) < 1 then
+        now.declined = fit and fit.declined
+        db.fit = now
+        -- Same screen as before, so this only repairs the old estimate.
+        FitDamageMeters()
+        return
+    end
+    if fit.declined == now.key then return end
+    if FitDamageMeters(fit.uiWidth, true) == 0 and not RaidFramesOffScreen() then
+        StoreLayoutPreset((DetectRecommendedPreset()))
+        db.fit = now
+        return
+    end
+    StaticPopup_Show("OAKUI_REFIT", now.key)
+end
+
+-- Waits until a dragged scale slider or window edge has come to rest.
+local checkNumber = 0
+local function QueueScreenCheck(delay)
+    checkNumber = checkNumber + 1
+    local number = checkNumber
+    C_Timer.After(delay, function()
+        if number == checkNumber then CheckScreen() end
+    end)
+end
+
+screenWatcher:RegisterEvent("PLAYER_LOGIN")
+screenWatcher:SetScript("OnEvent", function(self, event)
+    self:UnregisterEvent(event)
+    if event == "PLAYER_LOGIN" then
+        -- EUI's scale slider fires no scale event, but it does resize this.
+        self:SetAllPoints(UIParent)
+        self:SetScript("OnSizeChanged", function() QueueScreenCheck(SCREEN_SETTLE_DELAY) end)
+        QueueScreenCheck(6)
+    else
+        QueueScreenCheck(SCREEN_SETTLE_DELAY)
+    end
+end)
 
 if addonTable.IsForever then return end
 

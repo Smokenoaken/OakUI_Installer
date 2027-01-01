@@ -281,12 +281,6 @@ local function RefreshAppearance()
     RefreshPreview()
 end
 
-local function RefreshSettingsCog()
-    if addonTable.RefreshOakEllesmereMythicForcesCog then
-        addonTable.RefreshOakEllesmereMythicForcesCog()
-    end
-end
-
 function addonTable.SetOakEllesmereMythicForcesEnabled(state)
     local db = EnsureVisibilityDB()
     db.oakEllesmereMythicForces = state == true
@@ -295,7 +289,6 @@ function addonTable.SetOakEllesmereMythicForcesEnabled(state)
     else
         Disable()
     end
-    RefreshSettingsCog()
 end
 
 function addonTable.GetOakEllesmereMythicForcesEnabled()
@@ -343,79 +336,6 @@ function addonTable.SetOakEllesmereMythicForcesPreview(state)
             RefreshAll()
         end
     end
-end
-
-function addonTable.BuildOakEllesmereMythicForcesCog(parent, anchor)
-    local eui = _G.EllesmereUI
-    if not parent or not anchor or not eui or type(eui.BuildCogPopup) ~= "function" then
-        return
-    end
-
-    local _, showCog = eui.BuildCogPopup({
-        title = "M+ Forces Text Settings",
-        frameStrata = "FULLSCREEN_DIALOG",
-        frameLevel = 1300,
-        rows = {
-            { type = "slider", label = "Size", min = MIN_FORCE_SIZE, max = MAX_FORCE_SIZE, step = 1,
-              get = addonTable.GetOakEllesmereMythicForcesSize,
-              set = addonTable.SetOakEllesmereMythicForcesSize },
-            { type = "slider", label = "X Offset", min = MIN_FORCE_OFFSET, max = MAX_FORCE_OFFSET, step = 1,
-              get = addonTable.GetOakEllesmereMythicForcesXOffset,
-              set = addonTable.SetOakEllesmereMythicForcesXOffset },
-            { type = "slider", label = "Y Offset", min = MIN_FORCE_OFFSET, max = MAX_FORCE_OFFSET, step = 1,
-              get = addonTable.GetOakEllesmereMythicForcesYOffset,
-              set = addonTable.SetOakEllesmereMythicForcesYOffset },
-            { type = "toggle", label = "Test Display", tooltip = "Shows a fake 75% value on a visible enemy nameplate so you can adjust the text placement. Turn it off when finished.",
-              get = addonTable.GetOakEllesmereMythicForcesPreview,
-              set = addonTable.SetOakEllesmereMythicForcesPreview },
-        },
-    })
-
-    local cogButton = CreateFrame("Button", nil, parent)
-    cogButton:SetSize(26, 26)
-    cogButton:SetPoint("LEFT", anchor, "RIGHT", 184, 0)
-    cogButton:SetFrameLevel(parent:GetFrameLevel() + 5)
-
-    local cogTexture = cogButton:CreateTexture(nil, "OVERLAY")
-    cogTexture:SetAllPoints()
-    cogTexture:SetTexture(eui.RESIZE_ICON or eui.COGS_ICON)
-
-    local function ElevatePopup()
-        local popup = showCog._popupFrame
-        if not popup then return end
-
-        -- OakUI's installer deliberately raises its own FULLSCREEN_DIALOG
-        -- frame. Keep this popup above it so the placement controls cannot be
-        -- hidden behind the installer window.
-        popup:SetFrameStrata("TOOLTIP")
-        popup:SetFrameLevel(1100)
-        if popup.Raise then popup:Raise() end
-    end
-
-    local function UpdateCogState()
-        local enabled = addonTable.GetOakEllesmereMythicForcesEnabled()
-        cogButton:SetAlpha(enabled and 0.4 or 0.15)
-        cogButton:EnableMouse(enabled)
-    end
-
-    cogButton:SetScript("OnEnter", function()
-        if addonTable.GetOakEllesmereMythicForcesEnabled() then
-            cogButton:SetAlpha(0.7)
-        end
-    end)
-    cogButton:SetScript("OnLeave", UpdateCogState)
-    cogButton:SetScript("OnClick", function(button)
-        if addonTable.GetOakEllesmereMythicForcesEnabled() then
-            showCog(button)
-            ElevatePopup()
-            if C_Timer and C_Timer.After then
-                C_Timer.After(0, ElevatePopup)
-            end
-        end
-    end)
-
-    addonTable.RefreshOakEllesmereMythicForcesCog = UpdateCogState
-    UpdateCogState()
 end
 
 function addonTable.ApplyOakEllesmereMythicForcesIfEnabled()

@@ -6,10 +6,11 @@
 ## Version: 2.7.16
 ## X-Wago-ID: QNlzj8Ke
 ## DefaultState: enabled
-## OptionalDeps: EllesmereUI, EllesmereUIActionBars, EllesmereUIAuraBuffReminders, EllesmereUIBags, EllesmereUIBlizzardSkin, EllesmereUIChat, EllesmereUICooldownManager, EllesmereUIDataBars, EllesmereUIDamageMeters, EllesmereUIFriends, EllesmereUIMinimap, EllesmereUIMythicTimer, EllesmereUINameplates, EllesmereUIQoL, EllesmereUIQuestTracker, EllesmereUIRaidFrames, EllesmereUIResourceBars, EllesmereUIUnitFrames, SharedMedia, DBM-Core, BigWigs, BliZzi_Interrupts, wMarker
+## OptionalDeps: EllesmereUI, EllesmereUIActionBars, EllesmereUIAuraBuffReminders, EllesmereUIBags, EllesmereUIBlizzardSkin, EllesmereUIChat, EllesmereUICooldownManager, EllesmereUIDataBars, EllesmereUIDamageMeters, EllesmereUIFriends, EllesmereUIMinimap, EllesmereUIMythicTimer, EllesmereUINameplates, EllesmereUIQoL, EllesmereUIQuestTracker, EllesmereUIRaidFrames, EllesmereUIResourceBars, EllesmereUIUnitFrames, SharedMedia, DBM-Core, BigWigs, wMarker
 ## SavedVariables: OakUI_DB
 ClientCompat.lua
 Profiles.lua
+SettingInfo.lua
 OakNativeCorners.lua
 OakInterruptCorners.lua
 OakRoundThinBorder.lua
@@ -23,11 +24,15 @@ AltSetup.lua
 ChatLayout.lua
 ChatFilters.lua
 Widgets.lua
+HomeTab.lua
 InstallerTab.lua
 Visibility.lua
 EllesmereTweaks.lua
 OakEllesmereMythicForces.lua
+TweaksTab.lua
 EllesmereSelectiveTab.lua
+HelpTab.lua
 RawImports.lua
 ChangelogTab.lua
+Tour.lua
 Core.lua
