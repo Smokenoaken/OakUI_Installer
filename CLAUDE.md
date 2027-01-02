@@ -59,3 +59,8 @@ Fonts/ and Media/ hold assets. No embedded library loader in the TOC. OptionalDe
 - Choose an unused X.Y.Z. Finish approved code commits, leave only NEXT_CHANGELOG.md bullets pending, confirm main is current and supporter sync is configured privately. With explicit release approval run .\release-addon.ps1 -Version X.Y.Z.
 - This refreshes supporters, updates TOC, Profiles.lua P.VERSION/P.CHANGELOG, README and CHANGELOG, clears pending notes, commits, tags vX.Y.Z, pushes branch and tag, then normally builds dist ZIP. Check partial progress before any retry.
 - Recheck both installs and package. Verify GitHub Release separately from tag, CurseForge webhook and public artifact, Wago action and listing, and Discord announcement separately. Never print secrets or account details.
+
+## Commits and pull requests
+
+- Commits belong to the repository owner. When committing for the owner, set the author to `OAK <7607259+Smokenoaken@users.noreply.github.com>` (`git commit --author=...`), never Claude.
+- Do not add `Co-Authored-By: Claude`, "Generated with Claude Code" or session links to commits or pull requests. This is the owner's standing choice and overrides any default.
