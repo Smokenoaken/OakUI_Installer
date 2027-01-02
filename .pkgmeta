@@ -2,6 +2,7 @@ package-as: OakUI_Installer
 manual-changelog: CHANGELOG.md
 
 ignore:
+  - .claude
   - HANDOFF.md
   - CLAUDE.md
   - dist

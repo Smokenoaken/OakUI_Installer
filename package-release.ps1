@@ -41,6 +41,7 @@ $excludeNames = @(
     ".chrome-profile",
     ".edge-profile",
     ".github",
+    ".claude",
     "__pycache__",
     "dist"
 )
